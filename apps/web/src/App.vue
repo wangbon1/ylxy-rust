@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { isThemeId, themes, type ThemeId } from './themes'
 import { api, formatKeyBackend, isTauriRuntime } from './api/client'
+import { findBuiltinServiceTitle } from './servicesCatalog'
 import type { BootstrapState } from './types'
 import TimetableView from './views/TimetableView.vue'
 import AcademicView from './views/AcademicView.vue'
@@ -9,6 +10,10 @@ import PortalView from './views/PortalView.vue'
 import LightAppsView from './views/LightAppsView.vue'
 import SettingsView from './views/SettingsView.vue'
 import ContactsView from './views/ContactsView.vue'
+import TodayScheduleModal from './components/TodayScheduleModal.vue'
+import LibraryPanelModal from './components/LibraryPanelModal.vue'
+import FreeClassroomModal from './components/FreeClassroomModal.vue'
+import YwtbCatalogModal from './components/YwtbCatalogModal.vue'
 import MikuIcons from './components/MikuIcons.vue'
 import MikuDecor from './components/MikuDecor.vue'
 import mikuBgLight from './assets/miku-bg-light.webp'
@@ -27,6 +32,10 @@ const tabs: { key: TabKey; label: string; title: string }[] = [
 
 const activeTab = ref<TabKey>('timetable')
 const portalMode = ref<'notices' | 'todos'>('notices')
+const showTodaySchedule = ref(false)
+const showLibraryPanel = ref(false)
+const showFreeClassrooms = ref(false)
+const showYwtbCatalog = ref(false)
 const activeTitle = computed(
   () => tabs.find((t) => t.key === activeTab.value)?.title ?? '智慧榆苑轻享',
 )
@@ -172,7 +181,7 @@ async function handleSync(silent = false) {
 
 async function handleOpenApp(appId: string) {
   const app = state.value?.lightApps.find((a) => a.id === appId)
-  const fallbackName = app?.title || '该服务'
+  const fallbackName = app?.title || findBuiltinServiceTitle(appId) || '该服务'
   try {
     const res = await api.openRegisteredApp(appId)
     if (res.launchMode === 'external') {
@@ -182,6 +191,15 @@ async function handleOpenApp(appId: string) {
   } catch (err) {
     showToast(`打开「${fallbackName}」失败：${formatErrorMessage(err)}`, 'error')
   }
+}
+
+function handleTodayNavigate(target: 'timetable' | 'academic' | 'todos') {
+  if (target === 'todos') {
+    portalMode.value = 'todos'
+    activeTab.value = 'portal'
+    return
+  }
+  activeTab.value = target
 }
 
 async function handleOpenNotice(notificationId: string) {
@@ -456,6 +474,10 @@ onMounted(() => {
             :module-statuses="state.moduleStatuses"
             @navigate="(tab) => (activeTab = tab)"
             @open-todos="portalMode = 'todos'; activeTab = 'portal'"
+            @open-today="showTodaySchedule = true"
+            @open-classrooms="showFreeClassrooms = true"
+            @open-library="showLibraryPanel = true"
+            @open-ywtb="showYwtbCatalog = true"
             @update-apps="(apps) => (state!.lightApps = apps)"
             @open-app="handleOpenApp"
             @sync="handleSync(false)"
@@ -477,6 +499,29 @@ onMounted(() => {
             @reload="loadBootstrap"
             @toast="showToast"
             @error="showError"
+          />
+          <TodayScheduleModal
+            :open="showTodaySchedule"
+            :timetable="state.timetable"
+            :exams="state.exams"
+            :todos="state.todos"
+            @close="showTodaySchedule = false"
+            @navigate="handleTodayNavigate"
+          />
+          <LibraryPanelModal
+            :open="showLibraryPanel"
+            @close="showLibraryPanel = false"
+            @open-app="handleOpenApp"
+          />
+          <FreeClassroomModal
+            :open="showFreeClassrooms"
+            :timetable="state.timetable"
+            @close="showFreeClassrooms = false"
+          />
+          <YwtbCatalogModal
+            :open="showYwtbCatalog"
+            @close="showYwtbCatalog = false"
+            @open-app="handleOpenApp"
           />
         </template>
       </main>

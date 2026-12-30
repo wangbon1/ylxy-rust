@@ -202,7 +202,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
       >
         <MikuIcons name="shield" class-name="w-4 h-4 text-[#B45309] dark:text-[#FCD34D] shrink-0 mt-0.5" />
         <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          成绩同步暂未适配教务系统（<span class="font-mono">jwxt.yulinu.edu.cn</span>），当前已保留本地既有缓存，不会被同步覆盖。
+          {{ scoresStatus?.errorMsg || '当前模式或接口暂未支持自动同步，已保留本地既有缓存。' }}
         </span>
       </div>
 
@@ -385,7 +385,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
       >
         <MikuIcons name="shield" class-name="w-4 h-4 text-[#B45309] dark:text-[#FCD34D] shrink-0 mt-0.5" />
         <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          考试安排同步暂未适配教务系统（<span class="font-mono">jwxt.yulinu.edu.cn</span>），当前已保留本地既有缓存，不会被同步覆盖。
+          {{ examsStatus?.errorMsg || '当前模式或接口暂未支持自动同步，已保留本地既有缓存。' }}
         </span>
       </div>
 

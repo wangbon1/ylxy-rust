@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import type { LightApp, ModuleSyncStatus, ProviderMode } from '../types'
 import { api } from '../api/client'
+import { filterAvailableBuiltinServices, filterPendingServices } from '../servicesCatalog'
 import MikuIcons from '../components/MikuIcons.vue'
 import MikuDecor from '../components/MikuDecor.vue'
 
@@ -17,11 +18,19 @@ const emit = defineEmits<{
   (e: 'openApp', appId: string): void
   (e: 'navigate', tab: 'timetable' | 'academic' | 'portal' | 'contacts'): void
   (e: 'openTodos'): void
+  (e: 'openToday'): void
+  (e: 'openClassrooms'): void
+  (e: 'openLibrary'): void
+  (e: 'openYwtb'): void
   (e: 'sync'): void
   (e: 'toast', msg: string, kind?: 'info' | 'error'): void
 }>()
 
 const shortcuts = [
+  { label: '今日日程', tab: 'today', icon: 'calendar' },
+  { label: '空闲教室', tab: 'classrooms', icon: 'door' },
+  { label: '图书馆排行/检索', tab: 'library', icon: 'library' },
+  { label: '一网通办目录', tab: 'ywtb', icon: 'globe' },
   { label: '我的课表', tab: 'timetable', icon: 'timetable' },
   { label: '我的考试与成绩', tab: 'academic', icon: 'academic' },
   { label: '通知与待办', tab: 'portal', icon: 'portal' },
@@ -29,18 +38,21 @@ const shortcuts = [
   { label: '通讯录', tab: 'contacts', icon: 'contacts' },
 ] as const
 
-const publicGuides = [
-  { id: 'public-guide:network-repair', title: '网络报修平台', description: '校方网络中心直达入口' },
-  { id: 'public-guide:service-hall', title: '网上办事大厅介绍', description: '校方介绍页，包含借阅等服务说明' },
-]
+type ShortcutTab = (typeof shortcuts)[number]['tab']
+function onShortcutClick(tab: ShortcutTab) {
+  if (tab === 'today') emit('openToday')
+  else if (tab === 'classrooms') emit('openClassrooms')
+  else if (tab === 'library') emit('openLibrary')
+  else if (tab === 'ywtb') emit('openYwtb')
+  else if (tab === 'todos') emit('openTodos')
+  else emit('navigate', tab)
+}
 
 const query = ref('')
 const category = ref('全部')
-const filteredGuides = computed(() => {
-  if (props.authMode !== 'ylu_web' || category.value !== '全部') return []
-  const q = query.value.trim().toLocaleLowerCase()
-  return publicGuides.filter((guide) => !q || (guide.title + guide.description).toLocaleLowerCase().includes(q))
-})
+const filteredBuiltinServices = computed(() =>
+  filterAvailableBuiltinServices(props.apps, query.value, category.value, props.authMode),
+)
 const collapsed = ref<string[]>([])
 const pendingPins = ref<string[]>([])
 const appsStatus = computed(() => props.moduleStatuses?.find((s) => s.module === 'light_apps'))
@@ -58,17 +70,9 @@ const filteredApps = computed(() => {
     .filter((a) => (category.value === '全部' || (a.category.trim() || '校内服务') === category.value)
       && (!q || [a.title, a.category, a.description].some((v) => v.toLocaleLowerCase().includes(q))))
 })
-const requestedServices = [
-  '空闲教室', '我的借阅', '今日日程', '问卷调查', '我的课表', '我的考试',
-  '后勤报修', '校园接诉即办', '同学寄语', '学院邮箱', '教务系统',
-  '学习通', '研究生系统', '借阅排行', '借阅报告', '校园地图',
-]
-const pendingServices = computed(() => {
-  const titles = new Set(props.apps.map((app) => app.title.trim()))
-  const q = query.value.trim().toLocaleLowerCase()
-  if (category.value !== '全部') return []
-  return requestedServices.filter((title) => !titles.has(title) && (!q || title.toLocaleLowerCase().includes(q)))
-})
+const pendingServices = computed(() =>
+  filterPendingServices(props.apps, query.value, category.value, props.authMode),
+)
 const pinnedApps = computed(() => filteredApps.value.filter((a) => a.pinned))
 const groups = computed(() => {
   const map = new Map<string, LightApp[]>()
@@ -115,10 +119,10 @@ async function togglePin(app: LightApp) {
   <div class="space-y-5">
     <section class="space-y-3">
       <h3 class="section-title">应用内快捷入口</h3>
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <button v-for="item in shortcuts" :key="item.tab" type="button"
-          class="glass-tile rounded-2xl p-3 flex items-center gap-2 text-left text-sm font-semibold"
-          @click="item.tab === 'todos' ? emit('openTodos') : emit('navigate', item.tab)">
+          class="glass-tile rounded-2xl p-3 flex items-center gap-2 text-left text-sm font-semibold cursor-pointer"
+          @click="onShortcutClick(item.tab)">
           <MikuIcons :name="item.icon" class-name="w-5 h-5 shrink-0 text-[#0A6363] dark:text-[#7AF2E8]" />
           {{ item.label }}
         </button>
@@ -196,30 +200,48 @@ async function togglePin(app: LightApp) {
       </div>
     </section>
 
-    <section v-if="filteredGuides.length" class="glass-panel rounded-3xl p-4 space-y-3">
-      <h3 class="section-title">校方公开入口</h3>
-      <button v-for="guide in filteredGuides" :key="guide.id" type="button"
-        class="glass-tile rounded-2xl p-3 w-full text-left flex flex-col gap-1"
-        @click="emit('openApp', guide.id)">
-        <span class="text-sm font-semibold">{{ guide.title }}</span>
-        <span class="text-xs opacity-70">{{ guide.description }} · 系统浏览器</span>
-      </button>
+    <section v-if="filteredBuiltinServices.length" class="glass-panel rounded-3xl p-4 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="section-title">官方直达与已核验入口</h3>
+        <span class="text-xs text-[#3B5B64] dark:text-[#9CC7CC] tabular-nums">{{ filteredBuiltinServices.length }} 项</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button v-for="svc in filteredBuiltinServices" :key="svc.id" type="button"
+          class="glass-tile rounded-2xl p-3 w-full text-left flex items-start gap-3 cursor-pointer"
+          @click="emit('openApp', svc.id)">
+          <span class="w-9 h-9 rounded-xl bg-[#39C5BB]/14 border border-[#39C5BB]/30 flex items-center justify-center shrink-0 text-[#0A6363] dark:text-[#7AF2E8]">
+            <MikuIcons :name="appIconName(svc.iconKey)" class-name="w-4.5 h-4.5" />
+          </span>
+          <span class="min-w-0 flex-1 flex flex-col gap-1">
+            <span class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-semibold break-words">{{ svc.title }}</span>
+              <span
+                class="miku-chamfer px-2 py-0.5 text-[10px] font-semibold shrink-0"
+                :class="svc.lane === 'in_app' ? 'miku-badge-teal' : 'miku-badge-pink'"
+              >
+                {{ svc.lane === 'in_app' ? '校内免登' : '系统浏览器' }}
+              </span>
+            </span>
+            <span class="text-xs text-[#3B5B64] dark:text-[#9CC7CC] leading-snug">{{ svc.description }}</span>
+          </span>
+        </button>
+      </div>
     </section>
 
     <section v-if="pendingServices.length && authMode === 'ylu_web'" class="glass-panel rounded-3xl p-4 space-y-3">
       <h3 class="section-title">待接入服务</h3>
       <p class="text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
-        以下名称尚未在当前目录中匹配到，入口待核实。
+        以下服务尚未完成接口或入口核实，暂不可直接访问。
       </p>
       <ul class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <li v-for="title in pendingServices" :key="title" class="glass-tile rounded-2xl p-3 flex flex-col gap-1">
-          <span class="text-sm font-semibold">{{ title }}</span>
-          <span class="text-xs opacity-70">待接入</span>
+        <li v-for="item in pendingServices" :key="item.title" class="glass-tile rounded-2xl p-3 flex flex-col gap-1">
+          <span class="text-sm font-semibold">{{ item.title }}</span>
+          <span class="text-xs text-[#3B5B64] dark:text-[#9CC7CC]">{{ item.status }}</span>
         </li>
       </ul>
     </section>
 
-    <div v-if="!filteredApps.length && !filteredGuides.length && !(authMode === 'ylu_web' && pendingServices.length)" class="glass-panel rounded-3xl py-12 px-6 text-center text-sm flex flex-col items-center gap-3">
+    <div v-if="!filteredApps.length && !filteredBuiltinServices.length && !(authMode === 'ylu_web' && pendingServices.length)" class="glass-panel rounded-3xl py-12 px-6 text-center text-sm flex flex-col items-center gap-3">
       <MikuDecor variant="ribbon-bow" tone="teal" class-name="w-14 h-8 opacity-55" />
       <p>{{ apps.length ? '没有符合筛选条件的服务' : authMode === 'ylu_web' ? '请登录校园门户后刷新目录' : '暂无校园服务' }}</p>
       <button v-if="apps.length" type="button" class="chip" @click="query = ''; category = '全部'; collapsed = []">清除筛选</button>

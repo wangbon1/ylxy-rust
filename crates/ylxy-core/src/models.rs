@@ -348,6 +348,151 @@ pub struct BootstrapState {
     pub module_statuses: Vec<ModuleSyncStatus>,
 }
 
+/// Hot-loan book entry from `findyulinu.libsp.cn` (`getHotLoan`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryHotBook {
+    pub record_id: String,
+    pub title: String,
+    pub author: String,
+    pub isbn: String,
+    pub call_no: String,
+    pub publisher: String,
+    pub pub_date: String,
+    pub loan_count: u32,
+    pub can_loan_count: u32,
+    pub item_count: u32,
+    pub loan_rate: f64,
+}
+
+/// Book item returned by library new-book and unified search endpoints.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryBookItem {
+    pub record_id: String,
+    pub title: String,
+    pub author: String,
+    pub publisher: String,
+    pub isbn: String,
+    pub publish_year: String,
+    pub call_no: String,
+    pub physical_count: u32,
+    pub on_shelf_count: u32,
+    pub doc_name: String,
+    pub in_date: String,
+}
+
+/// Top-10 hot search keyword from `findyulinu.libsp.cn`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryHotKeyword {
+    pub keyword: String,
+    pub count: u32,
+}
+
+/// Aggregated unauthenticated library overview.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryOverview {
+    pub hot_loans: Vec<LibraryHotBook>,
+    pub new_books: Vec<LibraryBookItem>,
+    pub hot_keywords: Vec<LibraryHotKeyword>,
+    pub total_hot_loans: usize,
+    pub source: String,
+}
+
+/// Paginated unified library catalog search result.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySearchResult {
+    pub total: usize,
+    pub items: Vec<LibraryBookItem>,
+    pub source: String,
+}
+
+/// Input parameters for querying ZFSoft V9 free classrooms.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreeClassroomQuery {
+    pub xnm: Option<String>,
+    pub xqm: Option<String>,
+    pub week: u8,
+    pub day_of_week: u8,
+    pub sections: Vec<u8>,
+    pub building: Option<String>,
+    pub gnmkdm: Option<String>,
+}
+
+/// Single classroom record returned by ZFSoft V9 `cdjy_cxKxcdlb.html`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreeClassroomItem {
+    pub room_id: String,
+    pub name: String,
+    pub building: String,
+    pub campus: String,
+    pub category: String,
+    pub seats: u32,
+    pub borrow_type: String,
+}
+
+/// Free classroom query response with resolved academic term metadata.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreeClassroomResult {
+    pub term_xnm: String,
+    pub term_xqm: String,
+    pub week: u8,
+    pub day_of_week: u8,
+    pub sections: Vec<u8>,
+    pub total: usize,
+    pub items: Vec<FreeClassroomItem>,
+    pub source: String,
+}
+
+/// Public institutional office phone or leadership mailbox entry (zero personal PII).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CampusContactItem {
+    pub id: String,
+    pub name: String,
+    pub department: String,
+    pub phone: String,
+    pub email: String,
+    pub source: String,
+}
+
+/// Institutional campus directory result.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CampusDirectoryResult {
+    pub items: Vec<CampusContactItem>,
+    pub source: String,
+    pub source_url: String,
+}
+
+/// Public service entry from 一网通办 (`ywtb.yulinu.edu.cn:5206`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YwtbServiceItem {
+    pub id: String,
+    pub name: String,
+    pub department: String,
+    pub category: String,
+}
+
+/// Aggregated public overview from 一网通办.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YwtbOverview {
+    pub departments_count: usize,
+    pub services: Vec<YwtbServiceItem>,
+    pub hot_services: Vec<YwtbServiceItem>,
+    pub total_handled: u64,
+    pub today_apply: u64,
+    pub source: String,
+}
+
 /// Default 12-section university bell schedule (Yulin University style).
 pub fn default_section_times() -> Vec<SectionTime> {
     [

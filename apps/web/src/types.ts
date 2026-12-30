@@ -162,6 +162,115 @@ export interface OpenLightAppResult {
   desktopSessionShared: boolean
 }
 
+export interface LibraryHotBook {
+  recordId: string
+  title: string
+  author: string
+  isbn: string
+  callNo: string
+  publisher: string
+  pubDate: string
+  loanCount: number
+  canLoanCount: number
+  itemCount: number
+  loanRate: number
+}
+
+export interface LibraryBookItem {
+  recordId: string
+  title: string
+  author: string
+  publisher: string
+  isbn: string
+  publishYear: string
+  callNo: string
+  physicalCount: number
+  onShelfCount: number
+  docName: string
+  inDate: string
+}
+
+export interface LibraryHotKeyword {
+  keyword: string
+  count: number
+}
+
+export interface LibraryOverview {
+  hotLoans: LibraryHotBook[]
+  newBooks: LibraryBookItem[]
+  hotKeywords: LibraryHotKeyword[]
+  totalHotLoans: number
+  source: string
+}
+
+export interface LibrarySearchResult {
+  total: number
+  items: LibraryBookItem[]
+  source: string
+}
+
+export interface FreeClassroomQuery {
+  xnm?: string
+  xqm?: string
+  week: number
+  dayOfWeek: number
+  sections: number[]
+  building?: string
+  gnmkdm?: string
+}
+
+export interface FreeClassroomItem {
+  roomId: string
+  name: string
+  building: string
+  campus: string
+  category: string
+  seats: number
+  borrowType: string
+}
+
+export interface FreeClassroomResult {
+  termXnm: string
+  termXqm: string
+  week: number
+  dayOfWeek: number
+  sections: number[]
+  total: number
+  items: FreeClassroomItem[]
+  source: string
+}
+
+export interface CampusContactItem {
+  id: string
+  name: string
+  department: string
+  phone: string
+  email: string
+  source: string
+}
+
+export interface CampusDirectoryResult {
+  items: CampusContactItem[]
+  source: string
+  sourceUrl: string
+}
+
+export interface YwtbServiceItem {
+  id: string
+  name: string
+  department: string
+  category: string
+}
+
+export interface YwtbOverview {
+  departmentsCount: number
+  services: YwtbServiceItem[]
+  hotServices: YwtbServiceItem[]
+  totalHandled: number
+  todayApply: number
+  source: string
+}
+
 export interface BootstrapState {
   auth: AuthStatus
   endpoints: EndpointConfig

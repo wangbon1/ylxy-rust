@@ -1,4 +1,4 @@
-use chrono::{Local, Utc};
+use chrono::{Datelike, Local, Utc};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,14 +12,98 @@ use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
 use crate::gpa::calculate_gpa;
 use crate::models::{
-    default_section_times, AuthStatus, BootstrapState, CasChallenge, EndpointConfig, Exam,
-    GpaScale, GpaSummary, LightApp, NotificationItem, ProviderMode, Score, SyncReport,
-    TimetableData, TodoItem, WebCookieItem,
+    default_section_times, AuthStatus, BootstrapState, CampusDirectoryResult, CasChallenge,
+    EndpointConfig, Exam, FreeClassroomQuery, FreeClassroomResult, GpaScale, GpaSummary,
+    LibraryOverview, LibrarySearchResult, LightApp, ModuleSyncStatus, NotificationItem,
+    ProviderMode, Score, SyncReport, TimetableData, TodoItem, WebCookieItem, YwtbOverview,
 };
 use crate::providers::mock::{MockProvider, MOCK_DISPLAY_NAME, MOCK_STUDENT_ID};
-use crate::providers::ylu_web::YluWebProvider;
+use crate::providers::ylu_web::{map_term_id_to_xnm_xqm, YluWebProvider};
 use crate::providers::{CampusProvider, ModuleFetch};
+use crate::public_services::{
+    compute_zfsoft_section_mask, compute_zfsoft_week_mask, fetch_campus_directory_live,
+    fetch_library_overview_live, fetch_ywtb_catalog_live, mock_campus_directory,
+    mock_free_classrooms, mock_library_overview, mock_library_search, mock_ywtb_catalog,
+    parse_jwxt_free_classrooms_json, search_library_catalog_live,
+};
 use crate::schedule::{current_week_for_term, export_exams_to_ics};
+
+/// Declarative metadata for a built-in campus service or public guide launcher entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltinServiceSpec {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub url: &'static str,
+    pub force_external: bool,
+}
+
+const BUILTIN_SERVICES: &[BuiltinServiceSpec] = &[
+    BuiltinServiceSpec {
+        id: "builtin:jwxt",
+        title: "教务系统",
+        url: "http://jwxt.yulinu.edu.cn/sso/lyiotlogin",
+        force_external: false,
+    },
+    BuiltinServiceSpec {
+        id: "builtin:yjsgl",
+        title: "研究生系统",
+        url: "https://cas.yulinu.edu.cn/lyuapServer/login?service=http%3A%2F%2Fyjsgl.yulinu.edu.cn%2Fapi%2FcasLogin%2Fyulin",
+        force_external: false,
+    },
+    BuiltinServiceSpec {
+        id: "builtin:hqbx",
+        title: "后勤报修",
+        url: "https://hqbx.yulinu.edu.cn/",
+        force_external: true,
+    },
+    BuiltinServiceSpec {
+        id: "public-guide:network-repair",
+        title: "网络报修平台",
+        url: "https://hqbx.yulinu.edu.cn/",
+        force_external: true,
+    },
+    BuiltinServiceSpec {
+        id: "public-guide:service-hall",
+        title: "网上办事大厅介绍",
+        url: "https://nic.yulinu.edu.cn/zhxy/wsbsdt.htm",
+        force_external: true,
+    },
+    BuiltinServiceSpec {
+        id: "builtin:library-borrow",
+        title: "我的借阅",
+        url: "https://tyrzfw.chaoxing.com/auth3/yulinu/cas/init?refer=https%3A%2F%2Ffindyulinu.libsp.cn%2Ffind%2Fsso%2Flogin%2Fyulinu%2F1%3Fpage%3DpersonalCenter",
+        force_external: true,
+    },
+    BuiltinServiceSpec {
+        id: "builtin:library-opac",
+        title: "图书馆统一检索",
+        url: "https://findyulinu.libsp.cn/",
+        force_external: true,
+    },
+    BuiltinServiceSpec {
+        id: "builtin:xuexitong",
+        title: "学习通",
+        url: "https://ylxy.mh.chaoxing.com/",
+        force_external: true,
+    },
+    BuiltinServiceSpec {
+        id: "builtin:mail",
+        title: "学院邮箱",
+        url: "http://mail.yulinu.edu.cn/",
+        force_external: true,
+    },
+    BuiltinServiceSpec {
+        id: "builtin:ywtb",
+        title: "一网通办",
+        url: "http://ywtb.yulinu.edu.cn:5206/#/index",
+        force_external: false,
+    },
+];
+
+/// Resolve a built-in service or public-guide launcher ID to its static spec.
+pub fn resolve_builtin_service(id: &str) -> Option<BuiltinServiceSpec> {
+    BUILTIN_SERVICES.iter().copied().find(|spec| spec.id == id)
+}
 
 /// Resolved target for launching a registered light-app or notification.
 /// - `InApp`: trusted campus host; carries scoped cookies strictly inside native memory.
@@ -741,7 +825,210 @@ impl AppService {
         self.db.toggle_light_app_pin(id, pinned)
     }
 
-    /// Resolve a registered light-app or notification URL strictly from SQLite using a dual-lane
+    pub fn get_module_statuses(&self) -> CoreResult<Vec<ModuleSyncStatus>> {
+        self.db.list_module_sync_states()
+    }
+
+    /// Read-only Batch-2 probe helper for standard ZFSoft free-classroom query endpoint.
+    /// Validates `gnmkdm` strictly as non-empty ASCII alphanumeric to prevent query injection.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn probe_jwxt_free_classrooms(
+        &self,
+        xnm: &str,
+        xqm: &str,
+        gnmkdm: &str,
+        lh: &str,
+        zcd: &str,
+        xqj: &str,
+        jcd: &str,
+    ) -> CoreResult<serde_json::Value> {
+        if gnmkdm.is_empty() || !gnmkdm.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(CoreError::InvalidInput(
+                "gnmkdm 必须为非空 ASCII 字母数字".into(),
+            ));
+        }
+        let path = format!("/jwglxt/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm={gnmkdm}");
+        let form = [
+            ("xnm", xnm.to_string()),
+            ("xqm", xqm.to_string()),
+            ("lh", lh.to_string()),
+            ("zcd", zcd.to_string()),
+            ("xqj", xqj.to_string()),
+            ("jcd", jcd.to_string()),
+            ("queryModel.showCount", "20".to_string()),
+            ("queryModel.currentPage", "1".to_string()),
+        ];
+        self.get_or_init_cas_client_async()
+            .await?
+            .jwxt_post_form_json(&path, &form)
+            .await
+    }
+
+    async fn current_provider_mode(&self) -> CoreResult<ProviderMode> {
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || db.get_provider_mode())
+            .await
+            .map_err(|e| CoreError::Storage(e.to_string()))?
+    }
+
+    pub async fn fetch_library_overview(&self) -> CoreResult<LibraryOverview> {
+        match self.current_provider_mode().await? {
+            ProviderMode::Mock => Ok(mock_library_overview()),
+            ProviderMode::YluWeb => fetch_library_overview_live().await,
+        }
+    }
+
+    pub async fn search_library_catalog(
+        &self,
+        keyword: &str,
+        page: u32,
+        rows: u32,
+    ) -> CoreResult<LibrarySearchResult> {
+        match self.current_provider_mode().await? {
+            ProviderMode::Mock => Ok(mock_library_search(keyword)),
+            ProviderMode::YluWeb => search_library_catalog_live(keyword, page, rows).await,
+        }
+    }
+
+    pub async fn fetch_campus_directory(&self) -> CoreResult<CampusDirectoryResult> {
+        match self.current_provider_mode().await? {
+            ProviderMode::Mock => Ok(mock_campus_directory()),
+            ProviderMode::YluWeb => fetch_campus_directory_live().await,
+        }
+    }
+
+    pub async fn fetch_ywtb_catalog(&self) -> CoreResult<YwtbOverview> {
+        match self.current_provider_mode().await? {
+            ProviderMode::Mock => Ok(mock_ywtb_catalog()),
+            ProviderMode::YluWeb => fetch_ywtb_catalog_live().await,
+        }
+    }
+
+    /// Query ZFSoft V9 free classrooms (`cdjy_cxKxcdlb.html`).
+    /// Validates `week`, `day_of_week`, `sections`, and `gnmkdm` strictly.
+    pub async fn query_free_classrooms(
+        &self,
+        query: FreeClassroomQuery,
+    ) -> CoreResult<FreeClassroomResult> {
+        if !(1..=7).contains(&query.day_of_week) {
+            return Err(CoreError::InvalidInput(format!(
+                "星期必须在 1-7 之间，收到: {}",
+                query.day_of_week
+            )));
+        }
+        let zcd_mask = compute_zfsoft_week_mask(query.week)?;
+        let jcd_mask = compute_zfsoft_section_mask(&query.sections)?;
+        let gnmkdm = query
+            .gnmkdm
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("N2155")
+            .to_string();
+        if !gnmkdm.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(CoreError::InvalidInput(
+                "gnmkdm 必须为非空 ASCII 字母数字".into(),
+            ));
+        }
+
+        if self.current_provider_mode().await? == ProviderMode::Mock {
+            return Ok(mock_free_classrooms(&query));
+        }
+
+        let (xnm, xqm) = {
+            let db = self.db.clone();
+            let q_xnm = query
+                .xnm
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let q_xqm = query
+                .xqm
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            tokio::task::spawn_blocking(move || -> CoreResult<(String, String)> {
+                if let (Some(x), Some(m)) = (q_xnm.clone(), q_xqm.clone()) {
+                    return Ok((x, m));
+                }
+                let terms = db.list_terms()?;
+                let current = terms
+                    .iter()
+                    .find(|t| t.is_current)
+                    .or_else(|| terms.first());
+                if let Some((dx, dm)) = current.and_then(|t| map_term_id_to_xnm_xqm(&t.term_id)) {
+                    return Ok((q_xnm.unwrap_or(dx), q_xqm.unwrap_or(dm)));
+                }
+                let today = Local::now().date_naive();
+                let (ix, im) = if today.month() >= 8 {
+                    (today.year().to_string(), "3".to_string())
+                } else if today.month() == 1 {
+                    ((today.year() - 1).to_string(), "3".to_string())
+                } else {
+                    ((today.year() - 1).to_string(), "12".to_string())
+                };
+                Ok((q_xnm.unwrap_or(ix), q_xqm.unwrap_or(im)))
+            })
+            .await
+            .map_err(|e| CoreError::Storage(e.to_string()))??
+        };
+
+        let building_filter = query
+            .building
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let lh_param = building_filter
+            .as_deref()
+            .filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            .unwrap_or("");
+
+        let path = format!("/jwglxt/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm={gnmkdm}");
+        let form = [
+            ("fwzt", "cx".to_string()),
+            ("xnm", xnm.clone()),
+            ("xqm", xqm.clone()),
+            ("lh", lh_param.to_string()),
+            ("jyfs", "0".to_string()),
+            ("zcd", zcd_mask.to_string()),
+            ("xqj", query.day_of_week.to_string()),
+            ("jcd", jcd_mask.to_string()),
+            ("queryModel.showCount", "50".to_string()),
+            ("queryModel.currentPage", "1".to_string()),
+        ];
+
+        let raw = self
+            .get_or_init_cas_client_async()
+            .await?
+            .jwxt_post_form_json(&path, &form)
+            .await?;
+        let (raw_total, mut items) = parse_jwxt_free_classrooms_json(&raw)?;
+        let total = if let Some(filter) = building_filter {
+            let fl = filter.to_lowercase();
+            items.retain(|r| {
+                r.building.to_lowercase().contains(&fl) || r.name.to_lowercase().contains(&fl)
+            });
+            items.len()
+        } else {
+            raw_total
+        };
+
+        Ok(FreeClassroomResult {
+            term_xnm: xnm,
+            term_xqm: xqm,
+            week: query.week,
+            day_of_week: query.day_of_week,
+            sections: query.sections,
+            total,
+            items,
+            source: "jwxt_v9".to_string(),
+        })
+    }
+
+    /// Resolve a built-in service, registered light-app, or notification URL using a dual-lane
     /// launch policy:
     /// - Lane A (`LaunchTarget::InApp`): trusted campus allowlist (`validate_campus_url`), cookies
     ///   returned strictly for native memory injection.
@@ -753,6 +1040,39 @@ impl AppService {
         notification_id: Option<&str>,
     ) -> CoreResult<LaunchTarget> {
         let cfg = self.db.get_endpoint_config()?;
+        if let (Some(id), None) = (app_id, notification_id) {
+            if let Some(spec) = resolve_builtin_service(id) {
+                if spec.force_external {
+                    let external = validate_external_http_url(spec.url)?;
+                    if external.scheme().eq_ignore_ascii_case("http")
+                        && external
+                            .host_str()
+                            .map(|h| host_matches_any(h, BUILTIN_AUTH_HOSTS))
+                            .unwrap_or(false)
+                    {
+                        return Err(CoreError::DisallowedUrl(format!(
+                            "认证主机禁止使用 HTTP: {}",
+                            spec.url
+                        )));
+                    }
+                    return Ok(LaunchTarget::External {
+                        url: external.to_string(),
+                        title: spec.title.to_string(),
+                    });
+                } else {
+                    let validated = validate_campus_url(spec.url, &cfg.allowed_hosts)?;
+                    let cas = self.get_or_init_cas_client()?;
+                    let cookies = cas.cookies_for_url(validated.as_str())?;
+                    return Ok(LaunchTarget::InApp {
+                        url: validated.to_string(),
+                        title: spec.title.to_string(),
+                        cookies,
+                        allowed_hosts: cfg.allowed_hosts,
+                    });
+                }
+            }
+        }
+
         let (title, raw_url) = if let Some(id) = app_id {
             let app = self
                 .db

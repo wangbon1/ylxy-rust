@@ -5,13 +5,14 @@ pub mod gpa;
 pub mod models;
 pub mod platform_key;
 pub mod providers;
+pub mod public_services;
 pub mod schedule;
 pub mod sync;
 
 pub use db::Database;
 pub use error::{ApiError, CoreError, CoreResult};
 pub use models::*;
-pub use sync::{AppService, LaunchTarget};
+pub use sync::{resolve_builtin_service, AppService, BuiltinServiceSpec, LaunchTarget};
 
 #[cfg(test)]
 mod tests {
@@ -2828,5 +2829,292 @@ mod tests {
             .unwrap();
         assert!(!wrote);
         assert_eq!(db.cookie_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn test_builtin_service_registry_and_launch_lanes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("ylxy.db"), [12u8; 32], "test", false).unwrap();
+        let svc = AppService::new(db, tmp.path().join("widget.json"));
+
+        let expected_in_app = [
+            ("builtin:jwxt", "教务系统", "http://jwxt.yulinu.edu.cn/sso/lyiotlogin"),
+            (
+                "builtin:yjsgl",
+                "研究生系统",
+                "https://cas.yulinu.edu.cn/lyuapServer/login?service=http%3A%2F%2Fyjsgl.yulinu.edu.cn%2Fapi%2FcasLogin%2Fyulin",
+            ),
+            ("builtin:ywtb", "一网通办", "http://ywtb.yulinu.edu.cn:5206/#/index"),
+        ];
+        for (id, title, url) in expected_in_app {
+            let spec = resolve_builtin_service(id).expect("missing in-app builtin");
+            assert_eq!(spec.title, title);
+            assert_eq!(spec.url, url);
+            assert!(!spec.force_external);
+
+            match svc.resolve_launch_target(Some(id), None).unwrap() {
+                LaunchTarget::InApp {
+                    url: resolved_url,
+                    title: resolved_title,
+                    ..
+                } => {
+                    assert_eq!(resolved_title, title);
+                    assert_eq!(resolved_url, url);
+                }
+                other => panic!("expected InApp for {id}, got {other:?}"),
+            }
+        }
+
+        let expected_external = [
+            ("builtin:hqbx", "后勤报修", "https://hqbx.yulinu.edu.cn/"),
+            ("public-guide:network-repair", "网络报修平台", "https://hqbx.yulinu.edu.cn/"),
+            ("public-guide:service-hall", "网上办事大厅介绍", "https://nic.yulinu.edu.cn/zhxy/wsbsdt.htm"),
+            (
+                "builtin:library-borrow",
+                "我的借阅",
+                "https://tyrzfw.chaoxing.com/auth3/yulinu/cas/init?refer=https%3A%2F%2Ffindyulinu.libsp.cn%2Ffind%2Fsso%2Flogin%2Fyulinu%2F1%3Fpage%3DpersonalCenter",
+            ),
+            ("builtin:library-opac", "图书馆统一检索", "https://findyulinu.libsp.cn/"),
+            ("builtin:xuexitong", "学习通", "https://ylxy.mh.chaoxing.com/"),
+            ("builtin:mail", "学院邮箱", "http://mail.yulinu.edu.cn/"),
+        ];
+        for (id, title, url) in expected_external {
+            let spec = resolve_builtin_service(id).expect("missing external builtin");
+            assert_eq!(spec.title, title);
+            assert_eq!(spec.url, url);
+            assert!(spec.force_external);
+
+            match svc.resolve_launch_target(Some(id), None).unwrap() {
+                LaunchTarget::External {
+                    url: resolved_url,
+                    title: resolved_title,
+                } => {
+                    assert_eq!(resolved_title, title);
+                    assert_eq!(resolved_url, url);
+                }
+                other => panic!("expected External for {id}, got {other:?}"),
+            }
+        }
+
+        assert!(resolve_builtin_service("builtin:unknown").is_none());
+    }
+
+    #[tokio::test]
+    async fn test_probe_jwxt_free_classrooms_rejects_gnmkdm_injection() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("ylxy.db"), [13u8; 32], "test", false).unwrap();
+        let svc = AppService::new(db, tmp.path().join("widget.json"));
+
+        for bad in ["", "N2155&x=1", "../foo", "N2155;drop", "N2155?a=b", "N2155 "] {
+            let err = svc
+                .probe_jwxt_free_classrooms("2026", "3", bad, "", "1", "1", "3")
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, CoreError::InvalidInput(_)),
+                "expected InvalidInput for {bad:?}, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_error_intranet_host_classification() {
+        assert!(error::is_intranet_host("59.75.98.3"));
+        assert!(error::is_intranet_host("59.75.98.24"));
+        assert!(error::is_intranet_host("192.168.1.1"));
+        assert!(error::is_intranet_host("10.0.0.1"));
+        assert!(error::is_intranet_host("172.16.0.1"));
+        assert!(!error::is_intranet_host("cas.yulinu.edu.cn"));
+        assert!(!error::is_intranet_host("8.8.8.8"));
+        assert!(!error::is_intranet_host("192.169.1.1"));
+    }
+
+    #[test]
+    fn test_libsp_parsers_slice_and_schema() {
+        use crate::public_services::{
+            parse_libsp_hot_loans, parse_libsp_new_books, parse_libsp_search, parse_libsp_top_ten,
+        };
+
+        let hot_items: Vec<serde_json::Value> = (1..=45)
+            .map(|i| {
+                serde_json::json!({
+                    "recordId": i,
+                    "title": format!("图书{i}"),
+                    "author": "作者",
+                    "isbn": "978-0",
+                    "callNo": format!("TP{i}"),
+                    "publish": "出版社",
+                    "pubDate": "2024",
+                    "loanCount": 100 - i,
+                    "canLoanCount": 2,
+                    "itemCount": 5,
+                    "loanRate": 0.6
+                })
+            })
+            .collect();
+        let hot_val = serde_json::json!({
+            "success": true,
+            "data": { "totalNum": 145, "result": hot_items }
+        });
+        let (total, hot) = parse_libsp_hot_loans(&hot_val).unwrap();
+        assert_eq!(total, 145);
+        assert_eq!(hot.len(), 30);
+        assert_eq!(hot[0].record_id, "1");
+        assert_eq!(hot[0].loan_count, 99);
+
+        let new_val = serde_json::json!({
+            "success": true,
+            "data": {
+                "numFound": 1,
+                "searchResult": [{
+                    "recordId": 77,
+                    "title": "新书示例",
+                    "author": "张三",
+                    "publisher": "高教社",
+                    "isbn": "978-7",
+                    "publishYear": "2026",
+                    "callNoOne": "O13",
+                    "physicalCount": 6,
+                    "onShelfCountI": 4,
+                    "docName": "中文图书",
+                    "inDate": "2026-12-01"
+                }]
+            }
+        });
+        let new_books = parse_libsp_new_books(&new_val).unwrap();
+        assert_eq!(new_books.len(), 1);
+        assert_eq!(new_books[0].call_no, "O13");
+        assert_eq!(new_books[0].on_shelf_count, 4);
+
+        let (found, search_items) = parse_libsp_search(&serde_json::json!({
+            "success": true,
+            "data": { "numFound": 4233, "searchResult": new_val["data"]["searchResult"].clone() }
+        }))
+        .unwrap();
+        assert_eq!(found, 4233);
+        assert_eq!(search_items.len(), 1);
+
+        let kw = parse_libsp_top_ten(&serde_json::json!({
+            "success": true,
+            "data": [{ "searchContent": "计算机", "count": 42 }]
+        }))
+        .unwrap();
+        assert_eq!(kw.len(), 1);
+        assert_eq!(kw[0].keyword, "计算机");
+        assert_eq!(kw[0].count, 42);
+
+        assert!(matches!(
+            parse_libsp_hot_loans(&serde_json::json!({ "success": false, "message": "boom" })),
+            Err(CoreError::ParseChanged { .. })
+        ));
+    }
+
+    #[test]
+    fn test_campus_directory_parser_normalizes_and_rejects_mobile_pii() {
+        use crate::public_services::parse_campus_directory_html;
+
+        let html = r#"
+        <html><body>
+          <div id="vsb_content">
+            <table width="1160">
+              <tr><td>部门</td><td>电话</td></tr>
+              <tr><td>党政办公室</td><td>3893644</td></tr>
+              <tr><td>党政办公室</td><td>3893644</td></tr>
+              <tr><td>教务处</td><td>0912-3893617</td></tr>
+              <tr><td>疑似个人手机</td><td>13800138000</td></tr>
+              <tr><td>带空格手机</td><td>电话: 15912345678</td></tr>
+              <tr><td>后勤管理处</td><td>3895950</td></tr>
+            </table>
+          </div>
+        </body></html>
+        "#;
+        let items = parse_campus_directory_html(html).unwrap();
+        // 3 valid institutional landlines (deduped) + 2 verified leadership mailboxes
+        assert_eq!(items.len(), 5);
+        assert!(items.iter().any(|c| c.department == "党政办公室" && c.phone == "0912-3893644"));
+        assert!(items.iter().any(|c| c.department == "教务处" && c.phone == "0912-3893617"));
+        assert!(items.iter().any(|c| c.department == "后勤管理处" && c.phone == "0912-3895950"));
+        assert!(items.iter().any(|c| c.email == "shuji@yulinu.edu.cn" && c.phone == "0912-3891714"));
+        assert!(items.iter().any(|c| c.email == "yuanzhang@yulinu.edu.cn" && c.phone == "0912-3891714"));
+        assert!(!items.iter().any(|c| c.phone.contains("13800138000") || c.phone.contains("15912345678")));
+        assert!(!items.iter().any(|c| c.department.contains("手机")));
+    }
+
+    #[test]
+    fn test_ywtb_parsers_filter_placeholders() {
+        use crate::public_services::{
+            parse_ywtb_affair_departments, parse_ywtb_hot_affairs, parse_ywtb_stats,
+        };
+
+        let dept_val = serde_json::json!({
+            "meta": { "success": true, "statusCode": 200 },
+            "data": {
+                "list": [
+                    { "departmentId": "string", "departmentName": "string", "affairs": [{ "id": "x", "name": "占位" }] },
+                    { "departmentId": "d1", "departmentName": "教务处", "affairs": [
+                        { "id": "a1", "name": "教务系统" },
+                        { "id": "a1", "name": "教务系统" },
+                        { "id": "string", "name": "string" }
+                    ]},
+                    { "departmentId": "d2", "departmentName": "后勤管理处", "affairs": [
+                        { "id": "a2", "name": "后勤报修系统" }
+                    ]}
+                ]
+            }
+        });
+        let (depts, svcs) = parse_ywtb_affair_departments(&dept_val).unwrap();
+        assert_eq!(depts, 2);
+        assert_eq!(svcs.len(), 2);
+        assert_eq!(svcs[0].name, "教务系统");
+        assert_eq!(svcs[1].department, "后勤管理处");
+
+        let hot = parse_ywtb_hot_affairs(&serde_json::json!({
+            "meta": { "success": true },
+            "data": [{ "id": "h1", "name": "请假审批", "typeName": "学生服务" }]
+        }))
+        .unwrap();
+        assert_eq!(hot.len(), 1);
+        assert_eq!(hot[0].category, "学生服务");
+
+        let (total, today) = parse_ywtb_stats(&serde_json::json!({
+            "meta": { "success": true },
+            "data": { "total": 1119, "todayApply": 6 }
+        }))
+        .unwrap();
+        assert_eq!(total, 1119);
+        assert_eq!(today, 6);
+    }
+
+    #[test]
+    fn test_jwxt_free_classroom_bitmasks_and_parser() {
+        use crate::public_services::{
+            compute_zfsoft_section_mask, compute_zfsoft_week_mask, parse_jwxt_free_classrooms_json,
+        };
+
+        assert_eq!(compute_zfsoft_week_mask(1).unwrap(), 1);
+        assert_eq!(compute_zfsoft_week_mask(5).unwrap(), 16);
+        assert!(compute_zfsoft_week_mask(0).is_err());
+        assert!(compute_zfsoft_week_mask(31).is_err());
+
+        assert_eq!(compute_zfsoft_section_mask(&[1, 2]).unwrap(), 3);
+        assert_eq!(compute_zfsoft_section_mask(&[3, 4]).unwrap(), 12);
+        assert!(compute_zfsoft_section_mask(&[]).is_err());
+        assert!(compute_zfsoft_section_mask(&[0]).is_err());
+        assert!(compute_zfsoft_section_mask(&[13]).is_err());
+
+        let parsed_val = serde_json::json!({
+            "totalCount": "2",
+            "items": [
+                { "cdbh": "YF302", "cdmc": "逸夫楼302", "jxlmc": "逸夫楼", "xqmc": "新校区", "cdlbmc": "多媒体", "zws": 120, "cdjylx": "自习" },
+                { "cdbh": "ZX204", "cdmc": "知行楼204", "lh": "ZX", "xqmc": "老校区", "cdlbmc": "普通教室", "zws": "80", "cdjylx": "可借" }
+            ]
+        });
+        let (total, rooms) = parse_jwxt_free_classrooms_json(&parsed_val).unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(rooms.len(), 2);
+        assert_eq!(rooms[0].seats, 120);
+        assert_eq!(rooms[0].building, "逸夫楼");
+        assert_eq!(rooms[1].seats, 80);
+        assert_eq!(rooms[1].building, "ZX");
     }
 }

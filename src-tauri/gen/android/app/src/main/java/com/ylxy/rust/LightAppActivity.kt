@@ -695,6 +695,7 @@ class LightAppActivity : AppCompatActivity() {
             val scheme = uri.scheme?.lowercase() ?: return false
             if (scheme != "http" && scheme != "https") return false
             if (uri.userInfo != null) return false
+            if (!isAllowedPort(uri.port)) return false
             val host = uri.host ?: return false
             val octets = parseIpv4Bytes(host) ?: return false
             if (octets.joinToString(".") != host) return false

@@ -2,11 +2,16 @@ import { invoke } from '@tauri-apps/api/core'
 import type {
   AuthStatus,
   BootstrapState,
+  CampusDirectoryResult,
   CasChallenge,
   EndpointConfig,
   Exam,
+  FreeClassroomQuery,
+  FreeClassroomResult,
   GpaScale,
   GpaSummary,
+  LibraryOverview,
+  LibrarySearchResult,
   LightApp,
   NotificationItem,
   OpenLightAppResult,
@@ -15,6 +20,7 @@ import type {
   SyncReport,
   TimetableData,
   TodoItem,
+  YwtbOverview,
 } from '../types'
 
 export function isTauriRuntime(): boolean {
@@ -97,6 +103,13 @@ export const api = {
   updateEndpointConfig: (config: EndpointConfig) =>
     call<EndpointConfig>('update_endpoint_config', { config }),
   clearCache: () => call<void>('clear_cache'),
+  fetchLibraryOverview: () => call<LibraryOverview>('fetch_library_overview'),
+  searchLibraryCatalog: (keyword: string, page?: number, rows?: number) =>
+    call<LibrarySearchResult>('search_library_catalog', { keyword, page, rows }),
+  queryFreeClassrooms: (query: FreeClassroomQuery) =>
+    call<FreeClassroomResult>('query_free_classrooms', { query }),
+  fetchCampusDirectory: () => call<CampusDirectoryResult>('fetch_campus_directory'),
+  fetchYwtbCatalog: () => call<YwtbOverview>('fetch_ywtb_catalog'),
   refreshWidget: () => {
     window.YlxyAndroid?.refreshWidget()
   },

@@ -47,6 +47,14 @@ pub enum CoreError {
     Io(#[from] std::io::Error),
 }
 
+pub(crate) fn is_intranet_host(host: &str) -> bool {
+    host == "59.75.98.24"
+        || host == "59.75.98.3"
+        || host.starts_with("10.")
+        || host.starts_with("172.")
+        || host.starts_with("192.168.")
+}
+
 impl From<reqwest::Error> for CoreError {
     fn from(err: reqwest::Error) -> Self {
         use std::error::Error;
@@ -62,7 +70,7 @@ impl From<reqwest::Error> for CoreError {
             cur = s.source();
         }
         let detail = chain.join(" -> ");
-        let is_intranet = host == "59.75.98.24" || host.starts_with("10.") || host.starts_with("172.");
+        let is_intranet = is_intranet_host(&host);
         if err.is_timeout() {
             if is_intranet {
                 return CoreError::CampusNetworkRequired { host };

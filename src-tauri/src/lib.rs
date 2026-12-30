@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{Manager, State};
 use ylxy_core::{
-    ApiError, AppService, AuthStatus, BootstrapState, CasChallenge, Database, EndpointConfig, Exam,
-    GpaScale, GpaSummary, LaunchTarget, LightApp, NotificationItem, ProviderMode, Score,
-    SyncReport, TimetableData, TodoItem, WebCookieItem,
+    ApiError, AppService, AuthStatus, BootstrapState, CampusDirectoryResult, CasChallenge,
+    Database, EndpointConfig, Exam, FreeClassroomQuery, FreeClassroomResult, GpaScale, GpaSummary,
+    LaunchTarget, LibraryOverview, LibrarySearchResult, LightApp, NotificationItem, ProviderMode,
+    Score, SyncReport, TimetableData, TodoItem, WebCookieItem, YwtbOverview,
 };
 
 #[cfg(target_os = "android")]
@@ -269,21 +270,10 @@ async fn open_light_app(
     app_id: Option<String>,
     notification_id: Option<String>,
 ) -> Result<OpenLightAppResult, ApiError> {
-    // Public links verified on the university network center website. These
-    // fixed destinations always use the external, cookie-free lane.
-    let public_guide = match (app_id.as_deref(), notification_id.as_deref()) {
-        (Some("public-guide:network-repair"), None) => Some(("网络报修平台", "https://hqbx.yulinu.edu.cn/")),
-        (Some("public-guide:service-hall"), None) => Some(("网上办事大厅介绍", "https://nic.yulinu.edu.cn/zhxy/wsbsdt.htm")),
-        _ => None,
-    };
-    let target = if let Some((title, url)) = public_guide {
-        LaunchTarget::External { url: url.to_string(), title: title.to_string() }
-    } else {
-        state
-            .service
-            .resolve_launch_target(app_id.as_deref(), notification_id.as_deref())
-            .map_err(ApiError::from)?
-    };
+    let target = state
+        .service
+        .resolve_launch_target(app_id.as_deref(), notification_id.as_deref())
+        .map_err(ApiError::from)?;
 
     match target {
         LaunchTarget::InApp {
@@ -457,6 +447,61 @@ fn clear_cache(state: State<'_, AppState>) -> Result<(), ApiError> {
     state.service.clear_cache().map_err(ApiError::from)
 }
 
+#[tauri::command]
+async fn fetch_library_overview(state: State<'_, AppState>) -> Result<LibraryOverview, ApiError> {
+    state
+        .service
+        .fetch_library_overview()
+        .await
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+async fn search_library_catalog(
+    state: State<'_, AppState>,
+    keyword: String,
+    page: Option<u32>,
+    rows: Option<u32>,
+) -> Result<LibrarySearchResult, ApiError> {
+    state
+        .service
+        .search_library_catalog(&keyword, page.unwrap_or(1), rows.unwrap_or(20))
+        .await
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+async fn query_free_classrooms(
+    state: State<'_, AppState>,
+    query: FreeClassroomQuery,
+) -> Result<FreeClassroomResult, ApiError> {
+    state
+        .service
+        .query_free_classrooms(query)
+        .await
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+async fn fetch_campus_directory(
+    state: State<'_, AppState>,
+) -> Result<CampusDirectoryResult, ApiError> {
+    state
+        .service
+        .fetch_campus_directory()
+        .await
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+async fn fetch_ywtb_catalog(state: State<'_, AppState>) -> Result<YwtbOverview, ApiError> {
+    state
+        .service
+        .fetch_ywtb_catalog()
+        .await
+        .map_err(ApiError::from)
+}
+
 fn resolve_data_dir(app: &tauri::App) -> PathBuf {
     #[cfg(target_os = "android")]
     {
@@ -538,6 +583,11 @@ pub fn run() {
             set_provider_mode,
             update_endpoint_config,
             clear_cache,
+            fetch_library_overview,
+            search_library_catalog,
+            query_free_classrooms,
+            fetch_campus_directory,
+            fetch_ywtb_catalog,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
