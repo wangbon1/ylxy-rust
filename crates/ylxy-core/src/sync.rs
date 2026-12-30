@@ -173,10 +173,19 @@ impl AppService {
         let mut ok_count = 0usize;
 
         let timetable = match provider.fetch_timetable().await {
-            Ok(data) => {
+            Ok(ModuleFetch::Data(data)) => {
                 ok_count += 1;
                 module_outcomes.push(("timetable", "ok", String::new()));
                 Some(data)
+            }
+            Ok(ModuleFetch::Degraded { data, reason }) => {
+                ok_count += 1;
+                module_outcomes.push(("timetable", "degraded", reason));
+                Some(data)
+            }
+            Ok(ModuleFetch::Unsupported(reason)) => {
+                module_outcomes.push(("timetable", "unsupported", reason));
+                None
             }
             Err(e) => {
                 module_outcomes.push(("timetable", "error", fmt_err(&e)));
@@ -191,6 +200,11 @@ impl AppService {
             Ok(ModuleFetch::Data(data)) => {
                 ok_count += 1;
                 module_outcomes.push(("scores", "ok", String::new()));
+                Some(data)
+            }
+            Ok(ModuleFetch::Degraded { data, reason }) => {
+                ok_count += 1;
+                module_outcomes.push(("scores", "degraded", reason));
                 Some(data)
             }
             Ok(ModuleFetch::Unsupported(reason)) => {
@@ -210,6 +224,11 @@ impl AppService {
             Ok(ModuleFetch::Data(data)) => {
                 ok_count += 1;
                 module_outcomes.push(("exams", "ok", String::new()));
+                Some(data)
+            }
+            Ok(ModuleFetch::Degraded { data, reason }) => {
+                ok_count += 1;
+                module_outcomes.push(("exams", "degraded", reason));
                 Some(data)
             }
             Ok(ModuleFetch::Unsupported(reason)) => {

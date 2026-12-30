@@ -1619,4 +1619,172 @@ mod tests {
 
         server.abort();
     }
+
+    #[tokio::test]
+    async fn test_timetable_jwxt_failure_preserves_full_cache_as_error() {
+        use crate::providers::{ylu_web::YluWebProvider, CampusProvider};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://127.0.0.1:{}", addr.port());
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    let resp = if path.contains("xskbcx_cxXsgrkb") {
+                        let body = "<html><head><title>Error</title></head><body>boom</body></html>";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html;charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else {
+                        let body = r#"{"meta":{"success":true},"data":{"xn":"2026","xq":"1","zs":"1","xqj":"1","weekcount":"18","resultsJsonArr":[[""],[""],[""],[""],[""],[""],[""]]}}"#;
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json;charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    };
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let db = Database::open_in_memory().unwrap();
+        let term = Term {
+            term_id: "2026-1".into(),
+            label: "2026-2027 学年第 1 学期".into(),
+            start_date: "2026-08-31".into(),
+            total_weeks: 18,
+            is_current: true,
+        };
+        let course = Course {
+            id: "jwxt-2026-3-CS101-d1-s1-2".into(),
+            term_id: "2026-1".into(),
+            name: "操作系统".into(),
+            teacher: "张老师".into(),
+            location: "101".into(),
+            day_of_week: 1,
+            start_section: 1,
+            section_span: 2,
+            weeks_bitmap: bitmap_from_range(1, 18, 1),
+            color_index: 0,
+            note: String::new(),
+        };
+        db.apply_partial_sync_tx(
+            Some((std::slice::from_ref(&term), std::slice::from_ref(&course))),
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[("timetable", "ok", "")],
+            Some("ylu_web"),
+            100,
+        )
+        .unwrap();
+
+        let cfg = EndpointConfig {
+            portal_base: base.clone(),
+            campus_base: base.clone(),
+            cas_login_url: format!("{base}/login"),
+            webvpn_prefix: Some(base.clone()),
+            allowed_hosts: vec!["127.0.0.1".into()],
+        };
+        let cas = Arc::new(crate::auth::CasClient::new(db, cfg).unwrap());
+        let provider = YluWebProvider::new(cas);
+        let err = provider.fetch_timetable().await.unwrap_err();
+        assert!(
+            matches!(err, CoreError::ParseChanged { ref module, .. } if module == "jwxt_api"),
+            "expected jwxt_api ParseChanged so cached full timetable is kept, got: {err:?}"
+        );
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn test_timetable_jwxt_failure_without_cache_returns_degraded() {
+        use crate::providers::{ylu_web::YluWebProvider, CampusProvider, ModuleFetch};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://127.0.0.1:{}", addr.port());
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    let resp = if path.contains("xskbcx_cxXsgrkb") {
+                        let body = "<html><head><title>Error</title></head><body>boom</body></html>";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html;charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else if path.contains("queryAWeekSchedule") {
+                        let body = r#"{"meta":{"success":true},"data":{"xn":"2026","xq":"1","zs":"1","xqj":"1","weekcount":"18","resultsJsonArr":[["高等数学|A101|李老师"],[""],[""],[""],[""],[""],[""]]}}"#;
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json;charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    } else {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                    };
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let db = Database::open_in_memory().unwrap();
+        let cfg = EndpointConfig {
+            portal_base: base.clone(),
+            campus_base: base.clone(),
+            cas_login_url: format!("{base}/login"),
+            webvpn_prefix: Some(base.clone()),
+            allowed_hosts: vec!["127.0.0.1".into()],
+        };
+        let cas = Arc::new(crate::auth::CasClient::new(db, cfg).unwrap());
+        let provider = YluWebProvider::new(cas);
+        let fetched = provider.fetch_timetable().await.unwrap();
+        match fetched {
+            ModuleFetch::Degraded { data: (_, courses), reason } => {
+                assert_eq!(courses.len(), 1);
+                assert!(reason.contains("已降级为门户单周课表"), "reason: {reason}");
+            }
+            other => panic!("expected Degraded fallback, got: {other:?}"),
+        }
+
+        server.abort();
+    }
 }

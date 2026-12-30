@@ -14,7 +14,7 @@ impl CampusProvider for MockProvider {
         Ok(true)
     }
 
-    async fn fetch_timetable(&self) -> CoreResult<(Vec<Term>, Vec<Course>)> {
+    async fn fetch_timetable(&self) -> CoreResult<ModuleFetch<(Vec<Term>, Vec<Course>)>> {
         let terms = vec![
             Term {
                 term_id: "2026-2027-1".to_string(),
@@ -184,7 +184,7 @@ impl CampusProvider for MockProvider {
             },
         ];
 
-        Ok((terms, courses))
+        Ok(ModuleFetch::Data((terms, courses)))
     }
 
     async fn fetch_scores(&self) -> CoreResult<ModuleFetch<Vec<Score>>> {

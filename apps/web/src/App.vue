@@ -93,6 +93,8 @@ async function handleSync(silent = false) {
     state.value = await api.getBootstrapState()
     api.refreshWidget()
     const failedModules = (report.moduleStatuses ?? []).filter((m) => m.status === 'error')
+    const degradedModules = (report.moduleStatuses ?? []).filter((m) => m.status === 'degraded')
+    const notices: string[] = []
     if (failedModules.length > 0) {
       const details = failedModules
         .map((m) => {
@@ -100,7 +102,19 @@ async function handleSync(silent = false) {
           return m.errorMsg ? `${label}（${m.errorMsg}）` : label
         })
         .join('、')
-      showError(`部分模块同步失败：${details}；其他模块已更新`)
+      notices.push(`部分模块同步失败：${details}`)
+    }
+    if (degradedModules.length > 0) {
+      const details = degradedModules
+        .map((m) => {
+          const label = moduleLabels[m.module] ?? m.module
+          return m.errorMsg ? `${label}（${m.errorMsg}）` : label
+        })
+        .join('、')
+      notices.push(`部分模块已降级：${details}`)
+    }
+    if (notices.length > 0) {
+      showError(`${notices.join('；')}；其他模块已更新`)
     }
     if (!silent) {
       const newTip = report.newScoresCount > 0 ? `，新增 ${report.newScoresCount} 门成绩` : ''
@@ -363,6 +377,7 @@ onMounted(() => {
             :timetable="state.timetable"
             :last-sync-at="state.auth.lastSyncAt"
             :syncing="syncing"
+            :module-statuses="state.moduleStatuses"
             @sync="handleSync(false)"
             @refresh-widget="api.refreshWidget()"
           />

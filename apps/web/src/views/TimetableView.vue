@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { Course, TimetableData } from '../types'
+import type { Course, ModuleSyncStatus, TimetableData } from '../types'
 import { formatRelativeTime, formatWeeksBitmap, isCourseActiveInWeek } from '../api/client'
 import MikuIcons from '../components/MikuIcons.vue'
 import MikuDecor from '../components/MikuDecor.vue'
@@ -9,7 +9,14 @@ const props = defineProps<{
   timetable: TimetableData
   lastSyncAt: number | null
   syncing: boolean
+  moduleStatuses?: ModuleSyncStatus[]
 }>()
+
+const timetableStatus = computed(() => {
+  const st = (props.moduleStatuses ?? []).find((m) => m.module === 'timetable')
+  if (!st || (st.status !== 'degraded' && st.status !== 'error')) return null
+  return st
+})
 
 const emit = defineEmits<{
   (e: 'sync'): void
@@ -342,6 +349,22 @@ function weekDayDate(dayIndex: number): string {
           本周 {{ activeCourses.length }} 门课
         </span>
       </div>
+    </div>
+
+    <!-- Timetable Sync Warning (Degraded / Cached) -->
+    <div
+      v-if="timetableStatus"
+      class="overflow-hidden glass-panel rounded-2xl border-l-[3px] border-l-[#B5165B] px-4 py-2.5 flex items-start gap-2.5 text-xs text-[#6B133A] dark:text-[#FFD1E5]"
+    >
+      <MikuIcons name="shield" class-name="w-4 h-4 shrink-0 mt-0.5 text-[#B5165B] dark:text-[#FF85B8]" />
+      <span class="min-w-0 flex-1 leading-relaxed [overflow-wrap:anywhere]">
+        <template v-if="timetableStatus.status === 'degraded'">
+          {{ timetableStatus.errorMsg || '教务整学期课表不可用，当前已降级显示门户单周课表。' }}
+        </template>
+        <template v-else>
+          课表同步失败（{{ timetableStatus.errorMsg || '未知错误' }}），已保留本地缓存。
+        </template>
+      </span>
     </div>
 
     <!-- Empty-Week Jump Hint -->

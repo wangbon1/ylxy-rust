@@ -38,11 +38,16 @@ impl CampusProvider for YluWebProvider {
         Ok(self.client.verify_portal_session().await?.is_some())
     }
 
-    async fn fetch_timetable(&self) -> CoreResult<(Vec<Term>, Vec<Course>)> {
+    async fn fetch_timetable(&self) -> CoreResult<ModuleFetch<(Vec<Term>, Vec<Course>)>> {
         let db = self.client.db().clone();
-        let (mut xnm, mut xqm, mut saved_start_date, is_ylu_cache) =
+        let (mut xnm, mut xqm, mut saved_start_date, is_ylu_cache, has_ylu_full_cache) =
             tokio::task::spawn_blocking(move || -> CoreResult<_> {
                 let is_ylu = db.get_meta("cache_mode")?.as_deref() == Some("ylu_web");
+                let has_full = is_ylu
+                    && db
+                        .list_courses(None)?
+                        .iter()
+                        .any(|c| c.id.starts_with("jwxt-"));
                 if is_ylu {
                     let terms = db.list_terms()?;
                     let current = terms
@@ -53,14 +58,14 @@ impl CampusProvider for YluWebProvider {
                         let start = (!term.start_date.trim().is_empty())
                             .then(|| term.start_date.trim().to_string());
                         if let Some((xn, xq)) = map_term_id_to_xnm_xqm(&term.term_id) {
-                            return Ok((xn, xq, start, true));
+                            return Ok((xn, xq, start, true, has_full));
                         }
                         let (inferred_xnm, inferred_xqm) = infer_current_xnm_xqm();
-                        return Ok((inferred_xnm, inferred_xqm, start, true));
+                        return Ok((inferred_xnm, inferred_xqm, start, true, has_full));
                     }
                 }
                 let (inferred_xnm, inferred_xqm) = infer_current_xnm_xqm();
-                Ok((inferred_xnm, inferred_xqm, None, false))
+                Ok((inferred_xnm, inferred_xqm, None, false, has_full))
             })
             .await
             .map_err(|e| CoreError::Storage(e.to_string()))??;
@@ -120,8 +125,8 @@ impl CampusProvider for YluWebProvider {
             };
         }
 
-        if let Ok((terms, courses)) = jwxt_result {
-            if !courses.is_empty() {
+        let jwxt_err_to_report: Option<CoreError> = match jwxt_result {
+            Ok((terms, courses)) if !courses.is_empty() => {
                 // Best-effort fetch of real bell schedule times; silently ignore failures.
                 let bell_form = vec![
                     ("xnm", xnm.clone()),
@@ -145,20 +150,41 @@ impl CampusProvider for YluWebProvider {
                         }
                     }
                 }
-                return Ok((terms, courses));
+                return Ok(ModuleFetch::Data((terms, courses)));
             }
+            Ok(_) => None,
+            Err(e) => Some(e),
+        };
+
+        let reason = match &jwxt_err_to_report {
+            Some(e) => format!("教务整学期课表接口异常（{e}）"),
+            None => "教务整学期课表返回为空".to_string(),
+        };
+
+        // Never overwrite an existing full-semester JWXT cache with portal single-week data.
+        if has_ylu_full_cache {
+            return Err(jwxt_err_to_report.unwrap_or_else(|| CoreError::ParseChanged {
+                module: "timetable".into(),
+                detail: "教务整学期课表返回为空，已保留本地缓存".into(),
+            }));
         }
 
-        // Smooth fallback to portal single-week schedule when JWXT is unavailable or empty.
-        if let Some(fb) = portal_fallback {
-            return Ok(fb);
-        }
-        let path = format!(
-            "/api/uppcard/kbsz/queryAWeekSchedule?_t={}&cardId={CARD_SCHEDULE}&results=",
-            Self::ts()
-        );
-        let json = self.client.portal_get_json(&path).await?;
-        parse_portal_schedule_json(&json)
+        // First-time fallback to portal single-week schedule must be flagged as degraded.
+        let fb = match portal_fallback {
+            Some(fb) => fb,
+            None => {
+                let path = format!(
+                    "/api/uppcard/kbsz/queryAWeekSchedule?_t={}&cardId={CARD_SCHEDULE}&results=",
+                    Self::ts()
+                );
+                let json = self.client.portal_get_json(&path).await?;
+                parse_portal_schedule_json(&json)?
+            }
+        };
+        Ok(ModuleFetch::Degraded {
+            data: fb,
+            reason: format!("{reason}，已降级为门户单周课表（缺少整学期数据）"),
+        })
     }
 
     async fn fetch_scores(&self) -> CoreResult<ModuleFetch<Vec<Score>>> {
