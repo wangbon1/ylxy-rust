@@ -166,20 +166,20 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
     <template v-if="subTab === 'scores'">
       <div
         v-if="scoresStatus?.status === 'unsupported'"
-        class="glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#F59E0B]"
+        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#F59E0B]"
       >
         <MikuIcons name="shield" class-name="w-4 h-4 text-[#B45309] dark:text-[#FCD34D] shrink-0 mt-0.5" />
-        <span>
+        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
           成绩同步暂未适配教务系统（<span class="font-mono">jwxt.yulinu.edu.cn</span>），当前已保留本地既有缓存，不会被同步覆盖。
         </span>
       </div>
 
       <div
         v-else-if="scoresStatus?.status === 'error'"
-        class="glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#E12885]"
+        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#E12885]"
       >
         <MikuIcons name="shield" class-name="w-4 h-4 text-[#A61458] dark:text-[#FF99C8] shrink-0 mt-0.5" />
-        <span class="break-words">
+        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
           成绩同步暂时失败（{{ scoresStatus.errorMsg || '请检查校园网或认证状态' }}），已保留本地旧缓存。可在「设置」重新网页认证或点击重试。
         </span>
       </div>
@@ -325,20 +325,20 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
     <template v-else>
       <div
         v-if="examsStatus?.status === 'unsupported'"
-        class="glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#F59E0B]"
+        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#F59E0B]"
       >
         <MikuIcons name="shield" class-name="w-4 h-4 text-[#B45309] dark:text-[#FCD34D] shrink-0 mt-0.5" />
-        <span>
+        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
           考试安排同步暂未适配教务系统（<span class="font-mono">jwxt.yulinu.edu.cn</span>），当前已保留本地既有缓存，不会被同步覆盖。
         </span>
       </div>
 
       <div
         v-else-if="examsStatus?.status === 'error'"
-        class="glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#E12885]"
+        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#E12885]"
       >
         <MikuIcons name="shield" class-name="w-4 h-4 text-[#A61458] dark:text-[#FF99C8] shrink-0 mt-0.5" />
-        <span class="break-words">
+        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
           考试安排同步暂时失败（{{ examsStatus.errorMsg || '请检查校园网或认证状态' }}），已保留本地旧缓存。可在「设置」重新网页认证或点击重试。
         </span>
       </div>

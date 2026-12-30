@@ -323,9 +323,9 @@ onMounted(() => {
         <div
           v-if="errorBanner"
           role="alert"
-          class="rounded-2xl bg-[#FFF0F6]/92 dark:bg-[#3A1426]/86 backdrop-blur-lg border border-[#E12885]/38 px-4 py-3 text-xs text-[#9D174D] dark:text-[#FFB3D6] flex items-start justify-between gap-3 shadow-sm"
+          class="overflow-hidden rounded-2xl bg-[#FFF0F6]/92 dark:bg-[#3A1426]/86 backdrop-blur-lg border border-[#E12885]/38 px-4 py-3 text-xs text-[#9D174D] dark:text-[#FFB3D6] flex items-start justify-between gap-3 shadow-sm"
         >
-          <span class="leading-relaxed break-words">{{ errorBanner }}</span>
+          <span class="min-w-0 flex-1 leading-relaxed [overflow-wrap:anywhere]">{{ errorBanner }}</span>
           <div class="flex items-center gap-2 shrink-0">
             <button
               type="button"

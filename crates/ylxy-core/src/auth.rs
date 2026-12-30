@@ -284,16 +284,21 @@ pub fn is_auth_expired_response(
         return true;
     }
     if status.is_redirection() {
-        if let Some(loc) = location {
-            let lower = loc.to_ascii_lowercase();
-            if lower.contains("/lyuapserver/login")
-                || lower.contains("/cas/login")
-                || lower.contains("/login")
-                || lower.contains("/auth")
-                || lower.contains("/sso/lyiotlogin")
-                || lower.contains("login_slogin")
-            {
-                return true;
+        match location.map(str::trim) {
+            // Yulin University gateway returns HTTP 302 without Location header when unauthenticated.
+            None | Some("") => return true,
+            Some(loc) => {
+                let lower = loc.to_ascii_lowercase();
+                if lower.contains("/lyuapserver/login")
+                    || lower.contains("/cas/login")
+                    || lower.contains("/login")
+                    || lower.contains("/auth")
+                    || lower.contains("/sso/lyiotlogin")
+                    || lower.contains("login_slogin")
+                    || lower.starts_with("https://newportal.yulinu.edu.cn/")
+                {
+                    return true;
+                }
             }
         }
     }
@@ -847,8 +852,11 @@ impl CasClient {
             if needs_reauth {
                 if attempt == 0 {
                     let _guard = self.reauth_lock.lock().await;
-                    self.establish_jwxt_session().await?;
-                    continue;
+                    match self.establish_jwxt_session().await {
+                        Ok(()) => continue,
+                        Err(CoreError::Tls(_)) => return Err(CoreError::AuthExpired),
+                        Err(e) => return Err(e),
+                    }
                 }
                 return Err(CoreError::AuthExpired);
             }
@@ -1040,14 +1048,19 @@ impl CasClient {
             if needs_reauth {
                 if attempt == 0 {
                     let _guard = self.reauth_lock.lock().await;
-                    self.establish_portal_session().await?;
-                    match self.verify_portal_session().await? {
-                        Some(ctx) => {
+                    match self.establish_portal_session().await {
+                        Ok(()) => {}
+                        Err(CoreError::Tls(_)) => return Err(CoreError::AuthExpired),
+                        Err(e) => return Err(e),
+                    }
+                    match self.verify_portal_session().await {
+                        Ok(Some(ctx)) => {
                             user_id = ctx.user_id;
                             org_id = ctx.org_id;
                             continue;
                         }
-                        None => return Err(CoreError::AuthExpired),
+                        Ok(None) | Err(CoreError::Tls(_)) => return Err(CoreError::AuthExpired),
+                        Err(e) => return Err(e),
                     }
                 }
                 return Err(CoreError::AuthExpired);

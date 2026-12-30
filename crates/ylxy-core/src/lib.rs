@@ -1332,4 +1332,75 @@ mod tests {
         assert_eq!(nt.status, "ok");
         assert_eq!(db.get_meta("cache_mode").unwrap().as_deref(), Some("ylu_web"));
     }
+
+    #[tokio::test]
+    async fn test_portal_302_without_location_triggers_reauth_and_replay() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+        let api_hits = Arc::new(AtomicUsize::new(0));
+        let auth_hits = Arc::new(AtomicUsize::new(0));
+        let api_hits_srv = api_hits.clone();
+        let auth_hits_srv = auth_hits.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let api_hits = api_hits_srv.clone();
+                let auth_hits = auth_hits_srv.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    let path = first_line.split_whitespace().nth(1).unwrap_or("/");
+                    let resp = if path.starts_with("/api/test") {
+                        let hit = api_hits.fetch_add(1, Ordering::SeqCst);
+                        if hit == 0 {
+                            // Exact Yulin University gateway behavior: 302 with NO Location header.
+                            "HTTP/1.1 302 Found\r\nContent-Type: application/json;charset=utf-8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                        } else {
+                            let body = r#"{"meta":{"success":true},"data":"ok"}"#;
+                            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                        }
+                    } else if path.starts_with("/auth") {
+                        auth_hits.fetch_add(1, Ordering::SeqCst);
+                        "HTTP/1.1 200 OK\r\nSet-Cookie: sid=renewed; Path=/; HttpOnly\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string()
+                    } else if path.starts_with("/tryLoginUserInfo") {
+                        let body = r#"{"meta":{"success":true},"data":{"userId":"u1","userName":"Test","orgId":"o1"}}"#;
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    } else {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                    };
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let db = Database::open_in_memory().unwrap();
+        let cfg = EndpointConfig {
+            portal_base: base.clone(),
+            campus_base: base.clone(),
+            cas_login_url: format!("{base}/login"),
+            webvpn_prefix: None,
+            allowed_hosts: vec!["127.0.0.1".into()],
+        };
+        let cas = crate::auth::CasClient::new(db, cfg).unwrap();
+        let json = cas.portal_get_json("/api/test").await.unwrap();
+        assert_eq!(json.pointer("/data").and_then(|v| v.as_str()), Some("ok"));
+        assert_eq!(api_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(auth_hits.load(Ordering::SeqCst), 1);
+
+        server.abort();
+    }
 }

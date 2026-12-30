@@ -41,7 +41,7 @@ class AuthWebViewActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var jwxtTimeoutRunnable: Runnable? = null
 
-    private val loginUrl = "https://cas.yulinu.edu.cn/lyuapServer/login?service=http://newportal.yulinu.edu.cn:4106"
+    private val loginUrl = "http://newportal.yulinu.edu.cn:4106/auth?service=http%3A%2F%2Fnewportal.yulinu.edu.cn%3A4106%2F"
     private val jwxtSsoUrl = "http://jwxt.yulinu.edu.cn/sso/lyiotlogin"
     private val trustedPortalHosts = setOf("newportal.yulinu.edu.cn", "jwc.yulinu.edu.cn", "ydxy.ly-sky.com")
 
@@ -158,7 +158,11 @@ class AuthWebViewActivity : AppCompatActivity() {
         val host = uri.host?.lowercase() ?: return false
         val path = (uri.path ?: "").lowercase()
         val hostMatched = trustedPortalHosts.any { host == it || host.endsWith(".$it") }
-        val isLoginPath = path.contains("/lyuapserver/login") || path.contains("/cas/login") || path.endsWith("/login")
+        val isLoginPath = path.contains("/lyuapserver/login")
+            || path.contains("/cas/login")
+            || path.endsWith("/login")
+            || path.startsWith("/auth")
+            || path.startsWith("/shiro-cas")
         return hostMatched && !isLoginPath
     }
 
@@ -208,7 +212,7 @@ class AuthWebViewActivity : AppCompatActivity() {
             finishWithBundle("", "")
         }
         jwxtTimeoutRunnable = timeout
-        handler.postDelayed(timeout, 6000L)
+        handler.postDelayed(timeout, 10000L)
         webView.loadUrl(jwxtSsoUrl)
     }
 
