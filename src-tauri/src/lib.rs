@@ -543,6 +543,14 @@ fn load_platform_master_key(data_dir: &Path) -> Result<([u8; 32], bool, String),
     }
 }
 
+#[cfg(target_os = "android")]
+static APP_SERVICE: OnceLock<Arc<AppService>> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub(crate) fn get_app_service() -> Option<Arc<AppService>> {
+    APP_SERVICE.get().cloned()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt::try_init();
@@ -557,6 +565,10 @@ pub fn run() {
             let db = Database::open(&db_path, master_key, key_backend, wipe_sessions)
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
             let service = Arc::new(AppService::new(db, snapshot_path));
+            #[cfg(target_os = "android")]
+            {
+                let _ = APP_SERVICE.set(service.clone());
+            }
             app.manage(AppState { service });
             Ok(())
         })

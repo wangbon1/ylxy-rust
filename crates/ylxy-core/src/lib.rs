@@ -2657,8 +2657,20 @@ mod tests {
         );
 
         // User marks surviving notice as read & surviving todo as completed
-        db.mark_notification_read("boda-0-2026-12-20", true).unwrap();
-        db.toggle_todo("todo-0-保留待办", true).unwrap();
+        let keep_notif = db
+            .list_notifications()
+            .unwrap()
+            .into_iter()
+            .find(|n| n.title == "保留通知")
+            .expect("missing 保留通知");
+        let keep_todo = db
+            .list_todos()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.title == "保留待办")
+            .expect("missing 保留待办");
+        db.mark_notification_read(&keep_notif.id, true).unwrap();
+        db.toggle_todo(&keep_todo.id, true).unwrap();
 
         // Second sync: scores fails with HTTP 500 (isolated!), while notices/todos remove deleted items
         scores_fail.store(true, Ordering::SeqCst);
@@ -2839,11 +2851,7 @@ mod tests {
 
         let expected_in_app = [
             ("builtin:jwxt", "教务系统", "http://jwxt.yulinu.edu.cn/sso/lyiotlogin"),
-            (
-                "builtin:yjsgl",
-                "研究生系统",
-                "https://cas.yulinu.edu.cn/lyuapServer/login?service=http%3A%2F%2Fyjsgl.yulinu.edu.cn%2Fapi%2FcasLogin%2Fyulin",
-            ),
+            ("builtin:yjsgl", "研究生系统", "http://yjsgl.yulinu.edu.cn/"),
             ("builtin:ywtb", "一网通办", "http://ywtb.yulinu.edu.cn:5206/#/index"),
         ];
         for (id, title, url) in expected_in_app {
@@ -3116,5 +3124,298 @@ mod tests {
         assert_eq!(rooms[0].building, "逸夫楼");
         assert_eq!(rooms[1].seats, 80);
         assert_eq!(rooms[1].building, "ZX");
+    }
+
+    #[tokio::test]
+    async fn test_import_webview_auth_bundle_replaces_without_cookie_accumulation() {
+        let db = Database::open_in_memory().unwrap();
+        // Seed a legacy trailing-slash `/jwglxt/` duplicate + old portal cookie
+        db.upsert_cookie_record(&PersistedCookie {
+            domain: "jwxt.yulinu.edu.cn".into(),
+            path: "/jwglxt/".into(),
+            name: "JSESSIONID".into(),
+            value: "legacy-slash".into(),
+            secure: false,
+            http_only: true,
+            host_only: true,
+            same_site: "Lax".into(),
+            expires_at: None,
+        })
+        .unwrap();
+        db.upsert_cookie_record(&PersistedCookie {
+            domain: "newportal.yulinu.edu.cn".into(),
+            path: "/".into(),
+            name: "OLD_STALE".into(),
+            value: "stale".into(),
+            secure: false,
+            http_only: true,
+            host_only: true,
+            same_site: "Lax".into(),
+            expires_at: None,
+        })
+        .unwrap();
+
+        let cas = std::sync::Arc::new(crate::auth::CasClient::new(db.clone(), EndpointConfig::default()).unwrap());
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = AppService::new_with_cas_client(db.clone(), tmp.path().join("widget.json"), cas);
+        // Mock mode skips remote portal verify while still testing atomic cookie replacement
+        assert_eq!(db.get_provider_mode().unwrap(), ProviderMode::Mock);
+
+        for round in 1..=3 {
+            svc.import_webview_auth_bundle(
+                "http://newportal.yulinu.edu.cn:4106/index",
+                &format!("SESSION=sess-{round}; JSESSIONID=ps-{round}"),
+                Some("http://jwxt.yulinu.edu.cn/jwglxt/xtgl/index_initMenu.html"),
+                Some(&format!("route=r-{round}; JSESSIONID=jw-{round}")),
+            )
+            .await
+            .unwrap();
+            let cookies = db.list_cookies().unwrap();
+            assert_eq!(cookies.len(), 4, "round {round} accumulated cookies: {cookies:?}");
+            assert!(!cookies.iter().any(|c| c.name == "OLD_STALE"));
+            assert!(!cookies.iter().any(|c| c.path == "/jwglxt/"));
+            let jw_sid = cookies
+                .iter()
+                .find(|c| c.domain == "jwxt.yulinu.edu.cn" && c.name == "JSESSIONID")
+                .expect("missing jwxt JSESSIONID");
+            assert_eq!(jw_sid.path, "/jwglxt");
+            assert_eq!(jw_sid.value, format!("jw-{round}"));
+        }
+
+        // Valid portal + login/invalid optional jwxt_url MUST NOT fail valid portal login
+        svc.import_webview_auth_bundle(
+            "http://newportal.yulinu.edu.cn:4106/index",
+            "SESSION=portal-only",
+            Some("http://jwxt.yulinu.edu.cn/jwglxt/xtgl/login_slogin.html"),
+            Some("JSESSIONID=should-skip"),
+        )
+        .await
+        .unwrap();
+        let after_skip = db.list_cookies().unwrap();
+        assert_eq!(after_skip.len(), 1);
+        assert_eq!(after_skip[0].domain, "newportal.yulinu.edu.cn");
+        assert_eq!(after_skip[0].value, "portal-only");
+    }
+
+    #[test]
+    fn test_refresh_host_cookies_scopes_to_target_host_and_rejects_invalid_urls() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_provider_mode(ProviderMode::YluWeb).unwrap();
+        let cas = std::sync::Arc::new(crate::auth::CasClient::new(db.clone(), EndpointConfig::default()).unwrap());
+        cas.replace_webview_auth_cookies(
+            "http://newportal.yulinu.edu.cn:4106/index",
+            "SESSION=portal-keep",
+            Some("http://jwxt.yulinu.edu.cn/jwglxt/xtgl/index_initMenu.html"),
+            Some("route=r-old; JSESSIONID=jw-old"),
+        )
+        .unwrap();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = AppService::new_with_cas_client(db.clone(), tmp.path().join("widget.json"), cas);
+
+        // Reject login URL and disallowed host
+        assert!(svc
+            .refresh_host_cookies(
+                "https://cas.yulinu.edu.cn/lyuapServer/login",
+                "JSESSIONID=bad"
+            )
+            .is_err());
+        assert!(svc
+            .refresh_host_cookies(
+                "http://jwxt.yulinu.edu.cn/jwglxt/xtgl/login_slogin.html",
+                "JSESSIONID=bad"
+            )
+            .is_err());
+        assert!(svc
+            .refresh_host_cookies("https://jwc.yulinu.edu.cn/index", "SID=bad")
+            .is_err());
+
+        // Refresh strictly jwxt host; newportal cookie MUST survive untouched
+        let count = svc
+            .refresh_host_cookies(
+                "http://jwxt.yulinu.edu.cn/jwglxt/xtgl/index_initMenu.html",
+                "route=r-new; JSESSIONID=jw-new",
+            )
+            .unwrap();
+        assert_eq!(count, 3);
+        let cookies = db.list_cookies().unwrap();
+        assert_eq!(
+            cookies
+                .iter()
+                .find(|c| c.domain == "newportal.yulinu.edu.cn" && c.name == "SESSION")
+                .map(|c| c.value.as_str()),
+            Some("portal-keep")
+        );
+        assert_eq!(
+            cookies
+                .iter()
+                .find(|c| c.domain == "jwxt.yulinu.edu.cn" && c.name == "JSESSIONID")
+                .map(|c| (c.path.as_str(), c.value.as_str())),
+            Some(("/jwglxt", "jw-new"))
+        );
+        assert_eq!(
+            cookies
+                .iter()
+                .find(|c| c.domain == "jwxt.yulinu.edu.cn" && c.name == "route")
+                .map(|c| c.value.as_str()),
+            Some("r-new")
+        );
+    }
+
+    #[test]
+    fn test_portal_notices_and_todos_deterministic_ids_and_legacy_read_preservation() {
+        let news_v1 = serde_json::json!({
+            "meta": { "success": true },
+            "data": r#"{"data":[
+                {"title":"旧公告","date":"2026-12-28","url":"https://jwc.yulinu.edu.cn/old"}
+            ]}"#
+        });
+        let news_v2 = serde_json::json!({
+            "meta": { "success": true },
+            "data": r#"{"data":[
+                {"title":"新插入公告","date":"2026-12-30","url":"https://jwc.yulinu.edu.cn/new"},
+                {"title":"旧公告","date":"2026-12-28","url":"https://jwc.yulinu.edu.cn/old"}
+            ]}"#
+        });
+        let parsed_n1 = parse_portal_boda_news_json(&news_v1).unwrap();
+        let parsed_n2 = parse_portal_boda_news_json(&news_v2).unwrap();
+        assert!(parsed_n1[0].id.starts_with("boda-"));
+        assert_eq!(parsed_n1[0].id, parsed_n2[1].id, "ID must stay stable after prepend");
+
+        let todos_v1 = serde_json::json!({
+            "meta": { "success": true },
+            "data": { "data": r#"[{"title":"旧待办","dateTimes":"2027-01-05","url":"http://newportal.yulinu.edu.cn:4106/t1"}]"# }
+        });
+        let todos_v2 = serde_json::json!({
+            "meta": { "success": true },
+            "data": { "data": r#"[
+                {"title":"新待办","dateTimes":"2027-01-06","url":"http://newportal.yulinu.edu.cn:4106/t2"},
+                {"title":"旧待办","dateTimes":"2027-01-05","url":"http://newportal.yulinu.edu.cn:4106/t1"}
+            ]"# }
+        });
+        let parsed_t1 = parse_portal_todos_json(&todos_v1).unwrap();
+        let parsed_t2 = parse_portal_todos_json(&todos_v2).unwrap();
+        assert!(parsed_t1[0].id.starts_with("todo-"));
+        assert_eq!(parsed_t1[0].id, parsed_t2[1].id, "Todo ID must stay stable after prepend");
+
+        // Legacy index-based IDs upgraded to hash IDs MUST preserve is_read / completed!
+        let db = Database::open_in_memory().unwrap();
+        db.set_provider_mode(ProviderMode::YluWeb).unwrap();
+        let legacy_notif = NotificationItem {
+            id: "boda-0-2026-12-28".into(),
+            source: "校内新闻/通知".into(),
+            category: "校内公告".into(),
+            title: "旧公告".into(),
+            summary: String::new(),
+            url: "https://jwc.yulinu.edu.cn/old".into(),
+            published_at: "2026-12-28".into(),
+            is_read: true,
+        };
+        let legacy_todo = TodoItem {
+            id: "todo-0-旧待办".into(),
+            source: "融合门户".into(),
+            title: "旧待办".into(),
+            category: "待办".into(),
+            completed: true,
+            due_at: Some("2027-01-05".into()),
+            target_url: "http://newportal.yulinu.edu.cn:4106/t1".into(),
+        };
+        db.apply_partial_sync_tx(
+            None,
+            None,
+            None,
+            Some(&[legacy_notif]),
+            Some(&[legacy_todo]),
+            None,
+            &[("notifications", "ok", ""), ("todos", "ok", "")],
+            Some("ylu_web"),
+            100,
+        )
+        .unwrap();
+
+        // Sync reordered v2 responses with new deterministic hash IDs
+        db.apply_partial_sync_tx(
+            None,
+            None,
+            None,
+            Some(&parsed_n2),
+            Some(&parsed_t2),
+            None,
+            &[("notifications", "ok", ""), ("todos", "ok", "")],
+            Some("ylu_web"),
+            200,
+        )
+        .unwrap();
+
+        let notifs = db.list_notifications().unwrap();
+        let old_n = notifs.iter().find(|n| n.title == "旧公告").unwrap();
+        let new_n = notifs.iter().find(|n| n.title == "新插入公告").unwrap();
+        assert_eq!(old_n.id, parsed_n2[1].id);
+        assert!(old_n.is_read, "legacy read state must survive upgrade + reorder");
+        assert!(!new_n.is_read);
+
+        let todos = db.list_todos().unwrap();
+        let old_t = todos.iter().find(|t| t.title == "旧待办").unwrap();
+        let new_t = todos.iter().find(|t| t.title == "新待办").unwrap();
+        assert_eq!(old_t.id, parsed_t2[1].id);
+        assert!(old_t.completed, "legacy completed state must survive upgrade + reorder");
+        assert!(!new_t.completed);
+
+        // Blank-title / blank-url rows MUST NOT falsely inherit is_read / completed
+        let blank_read_notif = NotificationItem {
+            id: "blank-old".into(),
+            source: "s".into(),
+            category: "c".into(),
+            title: "   ".into(),
+            summary: String::new(),
+            url: "".into(),
+            published_at: "2026-12-28".into(),
+            is_read: true,
+        };
+        let blank_new_notif = NotificationItem {
+            id: "blank-new".into(),
+            is_read: false,
+            ..blank_read_notif.clone()
+        };
+        let blank_done_todo = TodoItem {
+            id: "blank-todo-old".into(),
+            source: "s".into(),
+            title: " ".into(),
+            category: "c".into(),
+            completed: true,
+            due_at: Some("2027-01-05".into()),
+            target_url: "".into(),
+        };
+        let blank_new_todo = TodoItem {
+            id: "blank-todo-new".into(),
+            completed: false,
+            ..blank_done_todo.clone()
+        };
+        db.apply_partial_sync_tx(
+            None,
+            None,
+            None,
+            Some(&[blank_read_notif]),
+            Some(&[blank_done_todo]),
+            None,
+            &[("notifications", "ok", ""), ("todos", "ok", "")],
+            Some("ylu_web"),
+            300,
+        )
+        .unwrap();
+        db.apply_partial_sync_tx(
+            None,
+            None,
+            None,
+            Some(&[blank_new_notif]),
+            Some(&[blank_new_todo]),
+            None,
+            &[("notifications", "ok", ""), ("todos", "ok", "")],
+            Some("ylu_web"),
+            400,
+        )
+        .unwrap();
+        assert!(!db.list_notifications().unwrap()[0].is_read);
+        assert!(!db.list_todos().unwrap()[0].completed);
     }
 }

@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use chrono::{Datelike, Duration, Local, NaiveDate, Utc};
+use md5::{Digest, Md5};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
 use crate::auth::CasClient;
@@ -511,10 +512,10 @@ pub fn parse_portal_boda_news_json(val: &Value) -> CoreResult<Vec<NotificationIt
         })?
         .clone();
 
+    let mut seen_ids: HashMap<String, usize> = HashMap::new();
     let items = list
         .into_iter()
-        .enumerate()
-        .filter_map(|(idx, item)| {
+        .filter_map(|item| {
             let title = item.get("title")?.as_str()?.trim().to_string();
             if title.is_empty() {
                 return None;
@@ -529,8 +530,23 @@ pub fn parse_portal_boda_news_json(val: &Value) -> CoreResult<Vec<NotificationIt
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            let canonical_key = if !url.trim().is_empty() {
+                url.trim().to_string()
+            } else {
+                format!("{}|{}", title.trim(), date.trim())
+            };
+            let digest = Md5::digest(canonical_key.as_bytes());
+            let hex16: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+            let base_id = format!("boda-{hex16}");
+            let count = seen_ids.entry(base_id.clone()).or_insert(0);
+            *count += 1;
+            let id = if *count == 1 {
+                base_id
+            } else {
+                format!("{base_id}-{}", *count)
+            };
             Some(NotificationItem {
-                id: format!("boda-{idx}-{date}"),
+                id,
                 source: "校内新闻/通知".into(),
                 category: "校内公告".into(),
                 title,
@@ -584,10 +600,10 @@ pub fn parse_portal_todos_json(val: &Value) -> CoreResult<Vec<TodoItem>> {
             detail: "todos data.data 不是 JSON 数组".into(),
         })?
         .clone();
+    let mut seen_ids: HashMap<String, usize> = HashMap::new();
     let items = list
         .into_iter()
-        .enumerate()
-        .filter_map(|(idx, item)| {
+        .filter_map(|item| {
             let title = item.get("title")?.as_str()?.trim().to_string();
             if title.is_empty() {
                 return None;
@@ -602,8 +618,24 @@ pub fn parse_portal_todos_json(val: &Value) -> CoreResult<Vec<TodoItem>> {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            let canonical_key = format!(
+                "{}|{}|{}",
+                title.trim(),
+                due_at.as_deref().unwrap_or("").trim(),
+                target_url.trim()
+            );
+            let digest = Md5::digest(canonical_key.as_bytes());
+            let hex16: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+            let base_id = format!("todo-{hex16}");
+            let count = seen_ids.entry(base_id.clone()).or_insert(0);
+            *count += 1;
+            let id = if *count == 1 {
+                base_id
+            } else {
+                format!("{base_id}-{}", *count)
+            };
             Some(TodoItem {
-                id: format!("todo-{idx}-{title}"),
+                id,
                 source: "融合门户".into(),
                 title,
                 category: "待办".into(),

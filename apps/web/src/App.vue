@@ -49,6 +49,11 @@ const syncing = ref(false)
 const toastMsg = ref('')
 const toastKind = ref<'info' | 'error'>('info')
 const errorBanner = ref('')
+const errorNeedsReauth = computed(() => {
+  const msg = errorBanner.value
+  if (!msg) return false
+  return ['会话已过期', '重新登录', '网页认证', 'AuthExpired'].some((kw) => msg.includes(kw))
+})
 const darkMode = ref(false)
 const theme = ref<ThemeId>('mint')
 
@@ -78,6 +83,14 @@ function formatErrorMessage(err: unknown): string {
 
 function showError(msg: string) {
   errorBanner.value = msg
+}
+
+function handleQuickRenew() {
+  if (typeof window.YlxyAndroid?.openAuthWebView === 'function') {
+    window.YlxyAndroid.openAuthWebView()
+  } else {
+    activeTab.value = 'settings'
+  }
 }
 
 function applySafeInsets(top: number, bottom: number) {
@@ -405,6 +418,14 @@ onMounted(() => {
         >
           <span class="min-w-0 flex-1 leading-relaxed [overflow-wrap:anywhere]">{{ errorBanner }}</span>
           <div class="flex items-center gap-2 shrink-0">
+            <button
+              v-if="errorNeedsReauth"
+              type="button"
+              @click="handleQuickRenew"
+              class="px-2.5 py-1 rounded-full miku-btn-primary font-semibold cursor-pointer"
+            >
+              一键续期
+            </button>
             <button
               type="button"
               @click="handleSync(false)"

@@ -54,7 +54,7 @@ export const VERIFIED_BUILTIN_SERVICES: readonly BuiltinServiceItem[] = [
   {
     id: 'builtin:yjsgl',
     title: '研究生系统',
-    description: '校内免登 · 研究生院管理平台',
+    description: '研究生院应用平台 · 校内免登入口',
     category: '教学教务',
     lane: 'in_app',
     iconKey: 'book',

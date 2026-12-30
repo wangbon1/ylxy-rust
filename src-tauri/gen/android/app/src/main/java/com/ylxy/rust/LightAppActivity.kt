@@ -59,6 +59,10 @@ class LightAppActivity : AppCompatActivity() {
     private var initialTargetUrl: String = ""
     private var lastFailedUrl: String? = null
     private var hadMainFrameError: Boolean = false
+    private var lastVerifiedPortalUrl: String? = null
+    private var lastVerifiedJwxtUrl: String? = null
+    private var lastSyncedPortalKey: String? = null
+    private var lastSyncedJwxtKey: String? = null
 
     private val allowedHosts = builtinCampusHosts.toMutableSet()
 
@@ -245,6 +249,9 @@ class LightAppActivity : AppCompatActivity() {
                     super.onPageFinished(view, url)
                     if (!hadMainFrameError) {
                         hideErrorOverlay()
+                        if (url != null) {
+                            recordVerifiedSessionUrl(url)
+                        }
                     }
                 }
 
@@ -534,6 +541,9 @@ class LightAppActivity : AppCompatActivity() {
     private fun injectCookies(targetUrl: String, targetUri: Uri, cookies: JSONArray) {
         try {
             val isHttps = targetUri.scheme?.lowercase() == "https"
+            val host = targetUri.host ?: return
+            val portSuffix = if (targetUri.port > 0) ":${targetUri.port}" else ""
+            val origin = "${targetUri.scheme?.lowercase()}://$host$portSuffix"
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(webView, true)
@@ -542,7 +552,12 @@ class LightAppActivity : AppCompatActivity() {
                 val name = sanitizeCookieAttr(obj.optString("name"))
                 val value = sanitizeCookieAttr(obj.optString("value"))
                 val domain = sanitizeCookieAttr(obj.optString("domain"))
-                val path = sanitizeCookieAttr(obj.optString("path", "/"))
+                val rawPath = sanitizeCookieAttr(obj.optString("path", "/"))
+                val path = when {
+                    rawPath.isEmpty() -> "/"
+                    rawPath.startsWith("/") -> rawPath
+                    else -> "/$rawPath"
+                }
                 val secure = obj.optBoolean("secure", false)
                 val httpOnly = obj.optBoolean("httpOnly", false)
                 if (name.isEmpty()) continue
@@ -551,10 +566,114 @@ class LightAppActivity : AppCompatActivity() {
                 if (domain.startsWith(".")) sb.append("; Domain=$domain")
                 if (secure) sb.append("; Secure")
                 if (httpOnly) sb.append("; HttpOnly")
-                cm.setCookie(targetUrl, sb.toString())
+                val scopedTarget = if (path == "/") targetUrl else "$origin$path"
+                cm.setCookie(scopedTarget, sb.toString())
             }
             cm.flush()
         } catch (_: Exception) {}
+    }
+
+    private fun recordVerifiedSessionUrl(rawUrl: String) {
+        val uri = try { Uri.parse(rawUrl) } catch (_: Exception) { return }
+        val scheme = uri.scheme?.lowercase() ?: return
+        if (scheme != "http" && scheme != "https") return
+        if (!uri.userInfo.isNullOrEmpty()) return
+        val host = uri.host?.lowercase() ?: return
+        val path = (uri.path ?: "").lowercase()
+        val isLoginPath = path.contains("/lyuapserver/login")
+            || path.contains("/cas/login")
+            || path.endsWith("/login")
+            || path.startsWith("/auth")
+            || path.startsWith("/shiro-cas")
+        when {
+            host == "newportal.yulinu.edu.cn" && !isLoginPath -> {
+                lastVerifiedPortalUrl = rawUrl
+            }
+            host == "jwxt.yulinu.edu.cn"
+                && path.startsWith("/jwglxt/")
+                && !path.contains("login_slogin")
+                && !path.contains("/login")
+                && !path.contains("/sso/lyiotlogin") -> {
+                lastVerifiedJwxtUrl = rawUrl
+            }
+        }
+    }
+
+    private fun mergeCookieHeaders(vararg headers: String?): String {
+        val map = LinkedHashMap<String, String>()
+        for (header in headers) {
+            if (header.isNullOrBlank()) continue
+            for (part in header.split(';')) {
+                val trimmed = part.trim()
+                if (trimmed.isEmpty()) continue
+                val eq = trimmed.indexOf('=')
+                if (eq <= 0) continue
+                val name = trimmed.substring(0, eq).trim()
+                val value = trimmed.substring(eq + 1).trim()
+                if (name.isNotEmpty()) {
+                    map[name] = value
+                }
+            }
+        }
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun syncVisitedCookiesToRust() {
+        val portalUrl = lastVerifiedPortalUrl
+        val jwxtUrl = lastVerifiedJwxtUrl
+        if (portalUrl == null && jwxtUrl == null) return
+
+        val pending = ArrayList<Pair<String, String>>(2)
+        try {
+            val cm = CookieManager.getInstance()
+            if (portalUrl != null) {
+                val mergedPortal = mergeCookieHeaders(
+                    cm.getCookie("http://newportal.yulinu.edu.cn:4106/"),
+                    cm.getCookie(portalUrl)
+                )
+                if (mergedPortal.isNotBlank()) {
+                    val key = "$portalUrl|$mergedPortal"
+                    if (key != lastSyncedPortalKey) {
+                        lastSyncedPortalKey = key
+                        pending.add(portalUrl to mergedPortal)
+                    }
+                }
+            }
+            if (jwxtUrl != null) {
+                // Order matters: root `/` first, `/jwglxt/` second, exact page URL last so fresh `/jwglxt` JSESSIONID wins.
+                val mergedJwxt = mergeCookieHeaders(
+                    cm.getCookie("http://jwxt.yulinu.edu.cn/"),
+                    cm.getCookie("http://jwxt.yulinu.edu.cn/jwglxt/"),
+                    cm.getCookie(jwxtUrl)
+                )
+                if (mergedJwxt.isNotBlank()) {
+                    val key = "$jwxtUrl|$mergedJwxt"
+                    if (key != lastSyncedJwxtKey) {
+                        lastSyncedJwxtKey = key
+                        pending.add(jwxtUrl to mergedJwxt)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            return
+        }
+
+        if (pending.isEmpty()) return
+        // Capture only plain immutable Strings so background flush/JNI never retains Activity/WebView.
+        val snapshot = pending.toList()
+        Thread {
+            try {
+                CookieManager.getInstance().flush()
+            } catch (_: Throwable) {}
+            for ((url, cookieHeader) in snapshot) {
+                try {
+                    nativeRefreshHostCookies(url, cookieHeader)
+                } catch (_: Throwable) {}
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun parseAllowedHosts(arr: JSONArray) {
@@ -625,7 +744,13 @@ class LightAppActivity : AppCompatActivity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    override fun onPause() {
+        syncVisitedCookiesToRust()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        syncVisitedCookiesToRust()
         if (::webView.isInitialized) webView.destroy()
         super.onDestroy()
     }
@@ -666,6 +791,9 @@ class LightAppActivity : AppCompatActivity() {
 
         @JvmStatic
         external fun nativeConsumeLightAppLaunch(token: String): String
+
+        @JvmStatic
+        external fun nativeRefreshHostCookies(pageUrl: String, cookieHeader: String): Int
 
         private fun isAllowedPort(port: Int): Boolean =
             port == -1 || port == 80 || port == 443 || port in 1024..65535

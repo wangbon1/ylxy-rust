@@ -729,19 +729,72 @@ impl Database {
             }
         }
 
-        // Notifications (replace stale rows in `ylu_web` mode while preserving local `is_read`)
+        // Notifications (replace stale rows in `ylu_web` mode while preserving local `is_read`
+        // across deterministic IDs, legacy index-based IDs, and reordered portal responses)
         if let Some(notifications) = notifications {
             if is_ylu_mode {
-                let existing_read: HashMap<String, bool> = {
-                    let mut stmt = tx.prepare("SELECT id, is_read FROM notifications")?;
-                    let rows = stmt
-                        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)? != 0)))?
-                        .collect::<Result<HashMap<_, _>, _>>()?;
-                    rows
-                };
+                let mut existing_by_id: HashMap<String, bool> = HashMap::new();
+                let mut existing_by_url: HashMap<String, bool> = HashMap::new();
+                let mut existing_by_title_date: HashMap<(String, String), bool> = HashMap::new();
+                {
+                    let mut stmt = tx.prepare(
+                        "SELECT id, url, title, published_at, is_read FROM notifications",
+                    )?;
+                    let rows = stmt.query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, i32>(4)? != 0,
+                        ))
+                    })?;
+                    for row in rows {
+                        let (id, url, title, published_at, is_read) = row?;
+                        existing_by_id.insert(id, is_read);
+                        let trimmed_url = url.trim();
+                        if !trimmed_url.is_empty() {
+                            existing_by_url
+                                .entry(trimmed_url.to_string())
+                                .and_modify(|v| *v = *v || is_read)
+                                .or_insert(is_read);
+                        }
+                        let trimmed_title = title.trim();
+                        if !trimmed_title.is_empty() {
+                            existing_by_title_date
+                                .entry((
+                                    trimmed_title.to_string(),
+                                    published_at.trim().to_string(),
+                                ))
+                                .and_modify(|v| *v = *v || is_read)
+                                .or_insert(is_read);
+                        }
+                    }
+                }
                 tx.execute("DELETE FROM notifications", [])?;
                 for n in notifications {
-                    let is_read = existing_read.get(&n.id).copied().unwrap_or(n.is_read);
+                    let is_read = existing_by_id
+                        .get(&n.id)
+                        .copied()
+                        .or_else(|| {
+                            let u = n.url.trim();
+                            if !u.is_empty() {
+                                existing_by_url.get(u).copied()
+                            } else {
+                                None
+                            }
+                        })
+                        .or_else(|| {
+                            let t = n.title.trim();
+                            if !t.is_empty() {
+                                existing_by_title_date
+                                    .get(&(t.to_string(), n.published_at.trim().to_string()))
+                                    .copied()
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(n.is_read);
                     tx.execute(
                         "INSERT INTO notifications (id, source, category, title, summary, url, published_at, is_read)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -779,19 +832,56 @@ impl Database {
             }
         }
 
-        // Todos (replace stale rows in `ylu_web` mode while preserving local `completed`)
+        // Todos (replace stale rows in `ylu_web` mode while preserving local `completed`
+        // across deterministic IDs, legacy index-based IDs, and reordered portal responses)
         if let Some(todos) = todos {
             if is_ylu_mode {
-                let existing_done: HashMap<String, bool> = {
-                    let mut stmt = tx.prepare("SELECT id, completed FROM todos")?;
-                    let rows = stmt
-                        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)? != 0)))?
-                        .collect::<Result<HashMap<_, _>, _>>()?;
-                    rows
-                };
+                let mut existing_by_id: HashMap<String, bool> = HashMap::new();
+                let mut existing_by_title_due: HashMap<(String, String), bool> = HashMap::new();
+                {
+                    let mut stmt = tx.prepare("SELECT id, title, due_at, completed FROM todos")?;
+                    let rows = stmt.query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, Option<String>>(2)?,
+                            r.get::<_, i32>(3)? != 0,
+                        ))
+                    })?;
+                    for row in rows {
+                        let (id, title, due_at, completed) = row?;
+                        existing_by_id.insert(id, completed);
+                        let trimmed_title = title.trim();
+                        if !trimmed_title.is_empty() {
+                            existing_by_title_due
+                                .entry((
+                                    trimmed_title.to_string(),
+                                    due_at.as_deref().unwrap_or("").trim().to_string(),
+                                ))
+                                .and_modify(|v| *v = *v || completed)
+                                .or_insert(completed);
+                        }
+                    }
+                }
                 tx.execute("DELETE FROM todos", [])?;
                 for t in todos {
-                    let completed = existing_done.get(&t.id).copied().unwrap_or(t.completed);
+                    let completed = existing_by_id
+                        .get(&t.id)
+                        .copied()
+                        .or_else(|| {
+                            let title_trimmed = t.title.trim();
+                            if !title_trimmed.is_empty() {
+                                existing_by_title_due
+                                    .get(&(
+                                        title_trimmed.to_string(),
+                                        t.due_at.as_deref().unwrap_or("").trim().to_string(),
+                                    ))
+                                    .copied()
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(t.completed);
                     tx.execute(
                         "INSERT INTO todos (id, source, title, category, completed, due_at, target_url)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)

@@ -47,7 +47,7 @@ const BUILTIN_SERVICES: &[BuiltinServiceSpec] = &[
     BuiltinServiceSpec {
         id: "builtin:yjsgl",
         title: "研究生系统",
-        url: "https://cas.yulinu.edu.cn/lyuapServer/login?service=http%3A%2F%2Fyjsgl.yulinu.edu.cn%2Fapi%2FcasLogin%2Fyulin",
+        url: "http://yjsgl.yulinu.edu.cn/",
         force_external: false,
     },
     BuiltinServiceSpec {
@@ -633,11 +633,12 @@ impl AppService {
         let cas_for_import = cas.clone();
         let db_mode = self.db.clone();
         let (imported, mode) = tokio::task::spawn_blocking(move || -> CoreResult<_> {
-            let count = cas_for_import.import_cookie_header(&page_url_owned, &cookie_header_owned)?;
-            if let (Some(ju), Some(jc)) = (jwxt_url_owned.as_deref(), jwxt_cookie_owned.as_deref())
-            {
-                let _ = cas_for_import.import_cookie_header(ju, jc);
-            }
+            let count = cas_for_import.replace_webview_auth_cookies(
+                &page_url_owned,
+                &cookie_header_owned,
+                jwxt_url_owned.as_deref(),
+                jwxt_cookie_owned.as_deref(),
+            )?;
             let mode = db_mode.get_provider_mode()?;
             Ok((count, mode))
         })
@@ -671,6 +672,16 @@ impl AppService {
         })
         .await
         .map_err(|e| CoreError::Storage(e.to_string()))?
+    }
+
+    /// Refresh cookies strictly for a single verified campus host (`newportal` / `jwxt`)
+    /// from native Android `LightAppActivity`. No-op (`Ok(0)`) outside `ylu_web` mode.
+    pub fn refresh_host_cookies(&self, page_url: &str, cookie_header: &str) -> CoreResult<usize> {
+        if self.db.get_provider_mode()? != ProviderMode::YluWeb {
+            return Ok(0);
+        }
+        self.get_or_init_cas_client()?
+            .refresh_host_cookies(page_url, cookie_header)
     }
 
     fn clear_active_cas_cookies(&self) -> CoreResult<()> {

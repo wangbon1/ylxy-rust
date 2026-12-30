@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-30
+
+### Fixed
+- 修正「研究生系统」内置入口指向 HTTP 200 落地门户（`http://yjsgl.yulinu.edu.cn/`），解决直连 `/api/casLogin/yulin` 返回 404/500 的问题。
+- 修复网页认证重登录后 Cookie 持续累加与 `/jwglxt` / `/jwglxt/` 路径重复导致旧 `JSESSIONID` 污染会话的问题（改为先校验后原子清空替换，并统一规范化路径与去重）。
+- 修复 Android 端重登过频与会话易掉：保留 `cas.yulinu.edu.cn` 长效 `TGC` 以实现 1–2 秒免密续期（顶栏新增「切换账号」与错误横幅「一键续期」按钮，登出与切模式仍彻底清空 Cookie）；轻应用访问门户/教务后经严格限域的原生 JNI 后台同步刷新 Cookie（JS 零接触）。
+- 修复门户新公告导致数组下标顺延、已读通知重新变回红点的问题（通知与待办改为内容稳定哈希 ID，并在 `ylu_web` 同步时按 `id → url → (title, published_at/due_at)` 安全保留已读/完成状态）。
+
 ## [0.2.1] - 2026-12-30
 
 ### Added

@@ -24,6 +24,7 @@ test('VERIFIED_BUILTIN_SERVICES 包含已核验的 9 个 ID 及正确启动通�
   ])
   assert.equal(byId['builtin:jwxt'].lane, 'in_app')
   assert.equal(byId['builtin:yjsgl'].lane, 'in_app')
+  assert.equal(byId['builtin:yjsgl'].description, '研究生院应用平台 · 校内免登入口')
   assert.equal(byId['builtin:ywtb'].lane, 'in_app')
   for (const id of [
     'builtin:hqbx',

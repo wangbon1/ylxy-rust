@@ -7,6 +7,7 @@ use reqwest::redirect::Policy;
 use reqwest::Client;
 use reqwest_cookie_store::{CookieStore, CookieStoreMutex};
 use scraper::{Html, Selector};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use url::Url;
@@ -558,36 +559,156 @@ pub struct CasClient {
     jwxt_reauth_epoch: Arc<AtomicU64>,
 }
 
+fn normalize_cookie_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "/" {
+        return "/".to_string();
+    }
+    let stripped = trimmed.trim_end_matches('/');
+    if stripped.is_empty() {
+        "/".to_string()
+    } else {
+        stripped.to_string()
+    }
+}
+
+fn dedupe_persisted_cookies(iter: impl Iterator<Item = PersistedCookie>) -> Vec<PersistedCookie> {
+    let mut out: Vec<PersistedCookie> = Vec::new();
+    let mut index: HashMap<(String, String, String), usize> = HashMap::new();
+    for mut cookie in iter {
+        cookie.path = normalize_cookie_path(&cookie.path);
+        let key = (
+            cookie.domain.trim().to_ascii_lowercase(),
+            cookie.path.clone(),
+            cookie.name.clone(),
+        );
+        if let Some(&pos) = index.get(&key) {
+            out[pos] = cookie;
+        } else {
+            index.insert(key, out.len());
+            out.push(cookie);
+        }
+    }
+    out
+}
+
+fn parse_cookie_header_pairs(cookie_header: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for part in cookie_header.split(';') {
+        let trimmed = part.trim();
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let name = k.trim();
+            let value = v.trim();
+            if name.is_empty() {
+                continue;
+            }
+            if let Some(&pos) = index.get(name) {
+                out[pos].1 = value.to_string();
+            } else {
+                index.insert(name.to_string(), out.len());
+                out.push((name.to_string(), value.to_string()));
+            }
+        }
+    }
+    out
+}
+
+fn insert_persisted_cookie(store: &mut CookieStore, c: &PersistedCookie, now: i64) {
+    let clean_domain = c.domain.trim_start_matches('.');
+    let scheme = if c.secure { "https" } else { "http" };
+    let path = normalize_cookie_path(&c.path);
+    if let Ok(url) = Url::parse(&format!("{scheme}://{clean_domain}{path}")) {
+        let mut raw = format!("{}={}; Path={path}", c.name, c.value);
+        if !c.host_only {
+            raw.push_str(&format!("; Domain={}", c.domain));
+        }
+        if c.secure {
+            raw.push_str("; Secure");
+        }
+        if c.http_only {
+            raw.push_str("; HttpOnly");
+        }
+        if c.same_site != "unspecified" {
+            raw.push_str(&format!("; SameSite={}", c.same_site));
+        }
+        if let Some(exp) = c.expires_at {
+            if exp <= now {
+                return;
+            }
+            raw.push_str(&format!("; Max-Age={}", exp - now));
+        }
+        let _ = store.parse(&raw, &url);
+    }
+}
+
+fn snapshot_cookies_from_store(store: &CookieStore, now: i64) -> Vec<PersistedCookie> {
+    dedupe_persisted_cookies(store.iter_any().filter_map(|c| {
+        let domain = c.domain.as_cow()?.to_string();
+        if domain.is_empty() {
+            return None;
+        }
+        let path = normalize_cookie_path(c.path.as_ref());
+        let expires_at = match c.expires {
+            cookie_store::CookieExpiration::AtUtc(dt) => {
+                let ts = dt.unix_timestamp();
+                if c.is_expired() || ts <= now {
+                    return None;
+                }
+                Some(ts)
+            }
+            cookie_store::CookieExpiration::SessionEnd => None,
+        };
+        let host_only = !matches!(c.domain, cookie_store::CookieDomain::Suffix(_));
+        let same_site = match c.same_site() {
+            Some(s) => format!("{s:?}"),
+            None => "unspecified".to_string(),
+        };
+        Some(PersistedCookie {
+            domain,
+            path,
+            name: c.name().to_string(),
+            value: c.value().to_string(),
+            secure: c.secure().unwrap_or(false),
+            http_only: c.http_only().unwrap_or(false),
+            host_only,
+            same_site,
+            expires_at,
+        })
+    }))
+}
+
+fn insert_header_pairs_for_url(
+    store: &mut CookieStore,
+    parsed_url: &Url,
+    pairs: &[(String, String)],
+    jwxt_jsessionid_subpath: bool,
+) -> usize {
+    let is_secure = parsed_url.scheme() == "https";
+    let mut count = 0usize;
+    for (k, v) in pairs {
+        let cookie_path = if jwxt_jsessionid_subpath && k.eq_ignore_ascii_case("JSESSIONID") {
+            "/jwglxt"
+        } else {
+            "/"
+        };
+        let raw = if is_secure {
+            format!("{k}={v}; Path={cookie_path}; Secure")
+        } else {
+            format!("{k}={v}; Path={cookie_path}")
+        };
+        let _ = store.parse(&raw, parsed_url);
+        count += 1;
+    }
+    count
+}
+
 impl CasClient {
     pub fn new(db: Database, endpoints: EndpointConfig) -> CoreResult<Self> {
         let mut store = CookieStore::default();
         let now = Utc::now().timestamp();
-        for c in db.list_cookies()? {
-            let clean_domain = c.domain.trim_start_matches('.');
-            let scheme = if c.secure { "https" } else { "http" };
-            let path = if c.path.is_empty() { "/" } else { &c.path };
-            if let Ok(url) = Url::parse(&format!("{scheme}://{clean_domain}{path}")) {
-                let mut raw = format!("{}={}; Path={path}", c.name, c.value);
-                if !c.host_only {
-                    raw.push_str(&format!("; Domain={}", c.domain));
-                }
-                if c.secure {
-                    raw.push_str("; Secure");
-                }
-                if c.http_only {
-                    raw.push_str("; HttpOnly");
-                }
-                if c.same_site != "unspecified" {
-                    raw.push_str(&format!("; SameSite={}", c.same_site));
-                }
-                if let Some(exp) = c.expires_at {
-                    if exp <= now {
-                        continue;
-                    }
-                    raw.push_str(&format!("; Max-Age={}", exp - now));
-                }
-                let _ = store.parse(&raw, &url);
-            }
+        for c in dedupe_persisted_cookies(db.list_cookies()?.into_iter()) {
+            insert_persisted_cookie(&mut store, &c, now);
         }
         let cookie_store = Arc::new(CookieStoreMutex::new(store));
         let http = Client::builder()
@@ -627,48 +748,7 @@ impl CasClient {
             .cookie_store
             .lock()
             .map_err(|_| CoreError::Storage("CookieStore 锁已损坏".to_string()))?;
-        let snapshot = guard
-            .iter_any()
-            .filter_map(|c| {
-                let domain = c.domain.as_cow()?.to_string();
-                if domain.is_empty() {
-                    return None;
-                }
-                let path_str = c.path.as_ref();
-                let path = if path_str.is_empty() {
-                    "/".to_string()
-                } else {
-                    path_str.to_string()
-                };
-                let expires_at = match c.expires {
-                    cookie_store::CookieExpiration::AtUtc(dt) => {
-                        let ts = dt.unix_timestamp();
-                        if c.is_expired() || ts <= now {
-                            return None;
-                        }
-                        Some(ts)
-                    }
-                    cookie_store::CookieExpiration::SessionEnd => None,
-                };
-                let host_only = !matches!(c.domain, cookie_store::CookieDomain::Suffix(_));
-                let same_site = match c.same_site() {
-                    Some(s) => format!("{s:?}"),
-                    None => "unspecified".to_string(),
-                };
-                Some(PersistedCookie {
-                    domain,
-                    path,
-                    name: c.name().to_string(),
-                    value: c.value().to_string(),
-                    secure: c.secure().unwrap_or(false),
-                    http_only: c.http_only().unwrap_or(false),
-                    host_only,
-                    same_site,
-                    expires_at,
-                })
-            })
-            .collect();
-        Ok(snapshot)
+        Ok(snapshot_cookies_from_store(&guard, now))
     }
 
     pub fn cookie_epoch(&self) -> u64 {
@@ -728,47 +808,7 @@ impl CasClient {
                 let guard = store_ref
                     .lock()
                     .map_err(|_| CoreError::Storage("CookieStore 锁已损坏".to_string()))?;
-                guard
-                    .iter_any()
-                    .filter_map(|c| {
-                        let domain = c.domain.as_cow()?.to_string();
-                        if domain.is_empty() {
-                            return None;
-                        }
-                        let path_str = c.path.as_ref();
-                        let path = if path_str.is_empty() {
-                            "/".to_string()
-                        } else {
-                            path_str.to_string()
-                        };
-                        let expires_at = match c.expires {
-                            cookie_store::CookieExpiration::AtUtc(dt) => {
-                                let ts = dt.unix_timestamp();
-                                if c.is_expired() || ts <= now {
-                                    return None;
-                                }
-                                Some(ts)
-                            }
-                            cookie_store::CookieExpiration::SessionEnd => None,
-                        };
-                        let host_only = !matches!(c.domain, cookie_store::CookieDomain::Suffix(_));
-                        let same_site = match c.same_site() {
-                            Some(s) => format!("{s:?}"),
-                            None => "unspecified".to_string(),
-                        };
-                        Some(PersistedCookie {
-                            domain,
-                            path,
-                            name: c.name().to_string(),
-                            value: c.value().to_string(),
-                            secure: c.secure().unwrap_or(false),
-                            http_only: c.http_only().unwrap_or(false),
-                            host_only,
-                            same_site,
-                            expires_at,
-                        })
-                    })
-                    .collect()
+                snapshot_cookies_from_store(&guard, now)
             };
             let count = snapshot.len();
             db.replace_cookies(&snapshot)?;
@@ -846,6 +886,120 @@ impl CasClient {
             self.db.replace_cookies(&snapshot)?;
         }
         Ok(imported)
+    }
+
+    /// Atomically replace ALL stored cookies with a fresh Auth WebView bundle (`portal` + optional `jwxt`).
+    /// Validates URLs and parses non-empty portal pairs BEFORE clearing any existing session.
+    pub fn replace_webview_auth_cookies(
+        &self,
+        portal_url: &str,
+        portal_cookies: &str,
+        jwxt_url: Option<&str>,
+        jwxt_cookies: Option<&str>,
+    ) -> CoreResult<usize> {
+        let parsed_portal = validate_campus_url(portal_url, &self.endpoints.allowed_hosts)?;
+        if !is_verified_post_login_url(portal_url, &self.endpoints.allowed_hosts) {
+            return Err(CoreError::InvalidInput(
+                "当前页面仍在登录域或非授权地址，请完成登录后再导入".into(),
+            ));
+        }
+        let parsed_jwxt = match (jwxt_url, jwxt_cookies) {
+            (Some(ju), Some(jc)) if !ju.trim().is_empty() && !jc.trim().is_empty() => {
+                let ju_trimmed = ju.trim();
+                match validate_campus_url(ju_trimmed, &self.endpoints.allowed_hosts) {
+                    Ok(u) if is_verified_post_login_url(ju_trimmed, &self.endpoints.allowed_hosts) => {
+                        let pairs = parse_cookie_header_pairs(jc);
+                        if pairs.is_empty() {
+                            None
+                        } else {
+                            Some((u, pairs))
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let portal_pairs = parse_cookie_header_pairs(portal_cookies);
+        if portal_pairs.is_empty() {
+            return Ok(0);
+        }
+
+        let _persist_guard = self
+            .persist_sync_lock
+            .lock()
+            .map_err(|_| CoreError::Storage("Cookie 持久化锁已损坏".to_string()))?;
+        let now = Utc::now().timestamp();
+        let snapshot = {
+            let mut guard = self
+                .cookie_store
+                .lock()
+                .map_err(|_| CoreError::Storage("CookieStore 锁已损坏".to_string()))?;
+            guard.clear();
+            insert_header_pairs_for_url(&mut guard, &parsed_portal, &portal_pairs, false);
+            if let Some((jwxt_u, jwxt_pairs)) = &parsed_jwxt {
+                if !jwxt_pairs.is_empty() {
+                    let is_jwxt_host = jwxt_u.host_str() == Some("jwxt.yulinu.edu.cn");
+                    insert_header_pairs_for_url(&mut guard, jwxt_u, jwxt_pairs, is_jwxt_host);
+                }
+            }
+            snapshot_cookies_from_store(&guard, now)
+        };
+        self.cookie_epoch.fetch_add(1, Ordering::SeqCst);
+        let count = snapshot.len();
+        self.db.replace_cookies(&snapshot)?;
+        Ok(count)
+    }
+
+    /// Replace cookies ONLY for `"newportal.yulinu.edu.cn"` or `"jwxt.yulinu.edu.cn"`, preserving
+    /// cookies belonging to all other hosts. Rejects login URLs and all other hosts.
+    pub fn refresh_host_cookies(&self, page_url: &str, cookie_header: &str) -> CoreResult<usize> {
+        let parsed = validate_campus_url(page_url, &self.endpoints.allowed_hosts)?;
+        if !is_verified_post_login_url(page_url, &self.endpoints.allowed_hosts) {
+            return Err(CoreError::InvalidInput(
+                "仅允许从已完成登录的校园页面回传会话 Cookie".into(),
+            ));
+        }
+        let target_host = parsed
+            .host_str()
+            .map(|h| h.trim_start_matches('.').to_ascii_lowercase())
+            .unwrap_or_default();
+        if target_host != "newportal.yulinu.edu.cn" && target_host != "jwxt.yulinu.edu.cn" {
+            return Err(CoreError::DisallowedUrl(format!(
+                "不允许回传主机 {target_host} 的 Cookie"
+            )));
+        }
+        let pairs = parse_cookie_header_pairs(cookie_header);
+        if pairs.is_empty() {
+            return Ok(0);
+        }
+
+        let _persist_guard = self
+            .persist_sync_lock
+            .lock()
+            .map_err(|_| CoreError::Storage("Cookie 持久化锁已损坏".to_string()))?;
+        let now = Utc::now().timestamp();
+        let snapshot = {
+            let mut guard = self
+                .cookie_store
+                .lock()
+                .map_err(|_| CoreError::Storage("CookieStore 锁已损坏".to_string()))?;
+            let retained: Vec<PersistedCookie> = snapshot_cookies_from_store(&guard, now)
+                .into_iter()
+                .filter(|c| c.domain.trim_start_matches('.').to_ascii_lowercase() != target_host)
+                .collect();
+            guard.clear();
+            for c in &retained {
+                insert_persisted_cookie(&mut guard, c, now);
+            }
+            let is_jwxt_host = target_host == "jwxt.yulinu.edu.cn";
+            insert_header_pairs_for_url(&mut guard, &parsed, &pairs, is_jwxt_host);
+            snapshot_cookies_from_store(&guard, now)
+        };
+        self.cookie_epoch.fetch_add(1, Ordering::SeqCst);
+        let count = snapshot.len();
+        self.db.replace_cookies(&snapshot)?;
+        Ok(count)
     }
 
     /// Export cookies matching `target_url` strictly for Rust -> JNI native memory injection.

@@ -97,11 +97,19 @@ class AuthWebViewActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
+        val switchAccountBtn = TextView(this).apply {
+            text = "切换账号"
+            textSize = 13f
+            setTextColor(Color.parseColor("#FFD166"))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener { clearCookiesAndReloadFreshLogin() }
+        }
+
         val doneBtn = TextView(this).apply {
             text = "验证完成"
             textSize = 14f
             setTextColor(Color.parseColor("#7AF2E8"))
-            setPadding(dp(12), dp(4), dp(4), dp(4))
+            setPadding(dp(8), dp(4), dp(4), dp(4))
             setOnClickListener {
                 val cur = webView.url ?: ""
                 if (portalCaptured && isVerifiedJwxtPostLogin(cur)) {
@@ -118,6 +126,7 @@ class AuthWebViewActivity : AppCompatActivity() {
 
         bar.addView(cancelBtn)
         bar.addView(titleView)
+        bar.addView(switchAccountBtn)
         bar.addView(doneBtn)
 
         webView = WebView(this).apply {
@@ -160,7 +169,26 @@ class AuthWebViewActivity : AppCompatActivity() {
         root.addView(webView)
         setContentView(root)
         ViewCompat.requestApplyInsets(root)
-        // Clear any prior account's WebView cookies BEFORE starting a new login flow.
+        val forceFresh = intent.getBooleanExtra(EXTRA_FORCE_FRESH_LOGIN, false)
+        if (forceFresh) {
+            // Explicit fresh login requested: wipe prior account's WebView cookies (incl. CAS TGC).
+            clearCookiesAndReloadFreshLogin()
+        } else {
+            // Preserve CAS TGC so routine session renewal auto-completes without re-entering credentials.
+            webView.loadUrl(loginUrl)
+        }
+    }
+
+    private fun clearCookiesAndReloadFreshLogin() {
+        jwxtTimeoutRunnable?.let { handler.removeCallbacks(it) }
+        jwxtTimeoutRunnable = null
+        completed = false
+        portalCaptured = false
+        visitedJwxtThisSession = false
+        portalUrl = ""
+        portalCookies = ""
+        titleView.text = "请本人完成榆林大学统一身份认证"
+        if (::webView.isInitialized) webView.stopLoading()
         val cm = CookieManager.getInstance()
         cm.removeAllCookies {
             cm.flush()
@@ -296,6 +324,7 @@ class AuthWebViewActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val EXTRA_FORCE_FRESH_LOGIN = "extra_force_fresh_login"
         const val RESULT_PAGE_URL = "result_page_url"
         const val RESULT_COOKIE_HEADER = "result_cookie_header"
         const val RESULT_JWXT_URL = "result_jwxt_url"

@@ -2,7 +2,7 @@
 //! native memory** (never exposed to WebView JavaScript).
 
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jboolean, jstring};
+use jni::sys::{jboolean, jint, jstring};
 use jni::JNIEnv;
 use std::sync::OnceLock;
 
@@ -101,4 +101,29 @@ pub extern "system" fn Java_com_ylxy_rust_LightAppActivity_nativeConsumeLightApp
     env.new_string(json)
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())
+}
+
+/// Called by `LightAppActivity` on pause/destroy to sync fresh `newportal`/`jwxt` host cookies
+/// back into Rust strictly inside native memory (never exposed to JS).
+#[no_mangle]
+pub extern "system" fn Java_com_ylxy_rust_LightAppActivity_nativeRefreshHostCookies(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    page_url: JString<'_>,
+    cookie_header: JString<'_>,
+) -> jint {
+    let url_str: String = env.get_string(&page_url).map(|s| s.into()).unwrap_or_default();
+    let cookie_str: String = env
+        .get_string(&cookie_header)
+        .map(|s| s.into())
+        .unwrap_or_default();
+    if url_str.is_empty() || cookie_str.is_empty() {
+        return 0;
+    }
+    let Some(service) = crate::get_app_service() else {
+        return 0;
+    };
+    service
+        .refresh_host_cookies(&url_str, &cookie_str)
+        .unwrap_or(0) as jint
 }
