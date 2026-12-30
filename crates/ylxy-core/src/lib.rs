@@ -3418,4 +3418,59 @@ mod tests {
         assert!(!db.list_notifications().unwrap()[0].is_read);
         assert!(!db.list_todos().unwrap()[0].completed);
     }
+
+    #[test]
+    fn test_builtin_campus_directory_snapshot_and_fallback_cache() {
+        use crate::public_services::{
+            builtin_campus_directory_snapshot, CAMPUS_DIRECTORY_CACHED_SOURCE_LABEL,
+            CAMPUS_DIRECTORY_SNAPSHOT_SOURCE_LABEL,
+        };
+        use crate::sync::resolve_campus_directory_fallback;
+
+        let snap = builtin_campus_directory_snapshot();
+        assert_eq!(snap.source, CAMPUS_DIRECTORY_SNAPSHOT_SOURCE_LABEL);
+        assert_eq!(snap.items.len(), 26);
+        for item in &snap.items {
+            assert!(
+                item.phone.starts_with("0912-"),
+                "expected 0912- landline, got {:?}",
+                item.phone
+            );
+            let digits: String = item.phone.chars().filter(|c| c.is_ascii_digit()).collect();
+            let is_mobile = digits.len() == 11
+                && digits.starts_with('1')
+                && ('3'..='9').contains(&digits.chars().nth(1).unwrap());
+            assert!(!is_mobile, "mobile number leaked: {}", item.phone);
+        }
+
+        let db = Database::open_in_memory().unwrap();
+        let fallback_empty = resolve_campus_directory_fallback(&db);
+        assert_eq!(fallback_empty.source, "dzbgs_builtin_snapshot");
+        assert_eq!(fallback_empty.items.len(), 26);
+
+        let cached_items = vec![CampusContactItem {
+            id: "cached-1".into(),
+            name: "教务处".into(),
+            department: "教务处".into(),
+            phone: "0912-3893617".into(),
+            email: String::new(),
+            source: "dzbgs_public".into(),
+        }];
+        db.set_meta(
+            "campus_directory_cache_json",
+            &serde_json::to_string(&cached_items).unwrap(),
+        )
+        .unwrap();
+        let fallback_cached = resolve_campus_directory_fallback(&db);
+        assert_eq!(fallback_cached.source, CAMPUS_DIRECTORY_CACHED_SOURCE_LABEL);
+        assert_eq!(fallback_cached.items.len(), 1);
+        assert_eq!(fallback_cached.items[0].phone, "0912-3893617");
+
+        // Invalid JSON falls back cleanly to built-in snapshot
+        db.set_meta("campus_directory_cache_json", "{invalid").unwrap();
+        assert_eq!(
+            resolve_campus_directory_fallback(&db).source,
+            "dzbgs_builtin_snapshot"
+        );
+    }
 }

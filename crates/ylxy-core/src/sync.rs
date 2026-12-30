@@ -12,21 +12,41 @@ use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
 use crate::gpa::calculate_gpa;
 use crate::models::{
-    default_section_times, AuthStatus, BootstrapState, CampusDirectoryResult, CasChallenge,
-    EndpointConfig, Exam, FreeClassroomQuery, FreeClassroomResult, GpaScale, GpaSummary,
-    LibraryOverview, LibrarySearchResult, LightApp, ModuleSyncStatus, NotificationItem,
+    default_section_times, AuthStatus, BootstrapState, CampusContactItem, CampusDirectoryResult,
+    CasChallenge, EndpointConfig, Exam, FreeClassroomQuery, FreeClassroomResult, GpaScale,
+    GpaSummary, LibraryOverview, LibrarySearchResult, LightApp, ModuleSyncStatus, NotificationItem,
     ProviderMode, Score, SyncReport, TimetableData, TodoItem, WebCookieItem, YwtbOverview,
 };
 use crate::providers::mock::{MockProvider, MOCK_DISPLAY_NAME, MOCK_STUDENT_ID};
 use crate::providers::ylu_web::{map_term_id_to_xnm_xqm, YluWebProvider};
 use crate::providers::{CampusProvider, ModuleFetch};
 use crate::public_services::{
-    compute_zfsoft_section_mask, compute_zfsoft_week_mask, fetch_campus_directory_live,
-    fetch_library_overview_live, fetch_ywtb_catalog_live, mock_campus_directory,
-    mock_free_classrooms, mock_library_overview, mock_library_search, mock_ywtb_catalog,
-    parse_jwxt_free_classrooms_json, search_library_catalog_live,
+    builtin_campus_directory_snapshot, compute_zfsoft_section_mask, compute_zfsoft_week_mask,
+    fetch_campus_directory_live, fetch_library_overview_live, fetch_ywtb_catalog_live,
+    mock_campus_directory, mock_free_classrooms, mock_library_overview, mock_library_search,
+    mock_ywtb_catalog, parse_jwxt_free_classrooms_json, search_library_catalog_live,
+    CAMPUS_DIRECTORY_CACHED_SOURCE_LABEL, CAMPUS_DIRECTORY_URL,
 };
 use crate::schedule::{current_week_for_term, export_exams_to_ics};
+
+const CAMPUS_DIRECTORY_CACHE_KEY: &str = "campus_directory_cache_json";
+
+/// Resolve cached campus directory from SQLite `meta`, falling back to the built-in
+/// verified snapshot if no valid non-empty cache exists.
+pub fn resolve_campus_directory_fallback(db: &Database) -> CampusDirectoryResult {
+    if let Ok(Some(raw)) = db.get_meta(CAMPUS_DIRECTORY_CACHE_KEY) {
+        if let Ok(items) = serde_json::from_str::<Vec<CampusContactItem>>(&raw) {
+            if !items.is_empty() {
+                return CampusDirectoryResult {
+                    items,
+                    source: CAMPUS_DIRECTORY_CACHED_SOURCE_LABEL.to_string(),
+                    source_url: CAMPUS_DIRECTORY_URL.to_string(),
+                };
+            }
+        }
+    }
+    builtin_campus_directory_snapshot()
+}
 
 /// Declarative metadata for a built-in campus service or public guide launcher entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -904,7 +924,31 @@ impl AppService {
     pub async fn fetch_campus_directory(&self) -> CoreResult<CampusDirectoryResult> {
         match self.current_provider_mode().await? {
             ProviderMode::Mock => Ok(mock_campus_directory()),
-            ProviderMode::YluWeb => fetch_campus_directory_live().await,
+            ProviderMode::YluWeb => match fetch_campus_directory_live().await {
+                Ok(result) => {
+                    if let Ok(json) = serde_json::to_string(&result.items) {
+                        let db = self.db.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let _ = db.set_meta(CAMPUS_DIRECTORY_CACHE_KEY, &json);
+                        })
+                        .await;
+                    }
+                    Ok(result)
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        "Live campus directory fetch failed; falling back to cache/builtin snapshot"
+                    );
+                    let db = self.db.clone();
+                    let fallback = tokio::task::spawn_blocking(move || {
+                        resolve_campus_directory_fallback(&db)
+                    })
+                    .await
+                    .map_err(|e| CoreError::Storage(e.to_string()))?;
+                    Ok(fallback)
+                }
+            },
         }
     }
 
@@ -1136,6 +1180,7 @@ impl AppService {
     pub fn clear_cache(&self) -> CoreResult<()> {
         self.mode_epoch.fetch_add(1, Ordering::SeqCst);
         self.db.clear_cache()?;
+        let _ = self.db.delete_meta(CAMPUS_DIRECTORY_CACHE_KEY);
         let _ = std::fs::remove_file(&self.widget_snapshot_path);
         Ok(())
     }

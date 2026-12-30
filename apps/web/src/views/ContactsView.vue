@@ -77,6 +77,36 @@ async function copyPhone(id: string, phone: string) {
   }
 }
 
+const publicSourceCaption = computed(() => {
+  switch (publicSource.value) {
+    case 'dzbgs_public':
+      return '党政办公开黄页 · 实时同步（仅部门座机）'
+    case 'dzbgs_cached':
+      return '党政办公开黄页 · 本地缓存（当前网络受校内访问限制，已自动回退）'
+    case 'dzbgs_builtin_snapshot':
+      return '党政办公开黄页 · 内置离线黄页（当前网络/代理受校内 IP 限制，已自动加载）'
+    case 'mock':
+      return '演示数据 · 校方部门办公电话'
+    default:
+      return '党政办公开黄页 · 仅部门座机'
+  }
+})
+
+const publicSourceBadge = computed(() => {
+  switch (publicSource.value) {
+    case 'dzbgs_public':
+      return '校方实时'
+    case 'dzbgs_cached':
+      return '本地缓存'
+    case 'dzbgs_builtin_snapshot':
+      return '内置离线'
+    case 'mock':
+      return '演示数据'
+    default:
+      return '校方公开页'
+  }
+})
+
 const filteredPublic = computed(() => {
   const q = query.value.trim().toLocaleLowerCase()
   return publicContacts.value.filter((item) =>
@@ -219,13 +249,13 @@ function remove(id: string) {
     <!-- Public Directory -->
     <template v-if="mode === 'public'">
       <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
-        <span>党政办公开黄页 · 仅部门座机</span>
+        <span>{{ publicSourceCaption }}</span>
         <span
           v-if="publicSource"
           :title="publicSourceUrl || undefined"
           class="miku-chamfer px-2 py-0.5 miku-badge-teal text-[10px] font-semibold"
         >
-          {{ publicSource === 'mock' ? '离线演示数据' : '校方公开页' }}
+          {{ publicSourceBadge }}
         </span>
       </div>
 

@@ -18,6 +18,8 @@ pub const LIBSP_SOURCE_LABEL: &str = "findyulinu_libsp_public";
 pub const CAMPUS_DIRECTORY_URL: &str =
     "https://dzbgs.yulinu.edu.cn/xingxi.jsp?urltype=news.NewsContentUrl&wbtreeid=1060&wbnewsid=5605";
 pub const CAMPUS_DIRECTORY_SOURCE_LABEL: &str = "dzbgs_public";
+pub const CAMPUS_DIRECTORY_CACHED_SOURCE_LABEL: &str = "dzbgs_cached";
+pub const CAMPUS_DIRECTORY_SNAPSHOT_SOURCE_LABEL: &str = "dzbgs_builtin_snapshot";
 
 pub const YWTB_BASE_URL: &str = "http://ywtb.yulinu.edu.cn:5206";
 pub const YWTB_SOURCE_LABEL: &str = "ywtb_public";
@@ -513,6 +515,82 @@ pub fn parse_campus_directory_html(html: &str) -> CoreResult<Vec<CampusContactIt
     Ok(items)
 }
 
+/// Built-in snapshot of the 24 live-verified institutional office landlines from
+/// `dzbgs.yulinu.edu.cn` (zero mobile numbers / zero personal PII) plus the 2 official
+/// leadership mailboxes. Used as an offline/IP-gate fallback when the dynamic page returns
+/// HTTP 302 -> `auth.htm` from off-campus/VPN IPs.
+pub fn builtin_campus_directory_snapshot() -> CampusDirectoryResult {
+    const LANDLINES: &[(&str, &str)] = &[
+        ("党政办公室", "0912-3893644"),
+        ("组织部", "0912-3899054"),
+        ("宣传部", "0912-3896135"),
+        ("纪委办公室", "0912-3896035"),
+        ("学工部（学生处 武装部）", "0912-3893616"),
+        ("工会", "0912-3893602"),
+        ("团委", "0912-3894438"),
+        ("教师工作部（人事处）", "0912-3891194"),
+        ("教务处", "0912-3893617"),
+        ("科研处", "0912-3893621"),
+        ("发展规划处", "0912-3687201"),
+        ("研究生处", "0912-3868816"),
+        ("国有资产管理处", "0912-3899330"),
+        ("国资处", "0912-3526381"),
+        ("审计处", "0912-3893044"),
+        ("财务处", "0912-3893637"),
+        ("保卫处", "0912-3896769"),
+        ("离退休人员工作部", "0912-3591056"),
+        ("国际交流与合作处", "0912-3893982"),
+        ("后勤管理处", "0912-3895950"),
+        ("教师发展中心", "0912-3648519"),
+        ("网络信息中心", "0912-3891660"),
+        ("图书馆", "0912-3891363"),
+        ("学报编辑部", "0912-3891811"),
+    ];
+
+    let mut items: Vec<CampusContactItem> = LANDLINES
+        .iter()
+        .enumerate()
+        .map(|(idx, (department, phone))| CampusContactItem {
+            id: format!("dzbgs-{phone}-{}", idx + 1),
+            name: (*department).to_string(),
+            department: (*department).to_string(),
+            phone: (*phone).to_string(),
+            email: String::new(),
+            source: CAMPUS_DIRECTORY_SNAPSHOT_SOURCE_LABEL.to_string(),
+        })
+        .collect();
+
+    for (id, name, department, email) in [
+        (
+            "dzbgs-mailbox-shuji",
+            "书记信箱",
+            "党政办公室（书记信箱）",
+            "shuji@yulinu.edu.cn",
+        ),
+        (
+            "dzbgs-mailbox-yuanzhang",
+            "校长信箱",
+            "党政办公室（校长信箱）",
+            "yuanzhang@yulinu.edu.cn",
+        ),
+    ] {
+        items.push(CampusContactItem {
+            id: id.to_string(),
+            name: name.to_string(),
+            department: department.to_string(),
+            phone: "0912-3891714".to_string(),
+            email: email.to_string(),
+            source: CAMPUS_DIRECTORY_SNAPSHOT_SOURCE_LABEL.to_string(),
+        });
+    }
+
+    CampusDirectoryResult {
+        items,
+        source: CAMPUS_DIRECTORY_SNAPSHOT_SOURCE_LABEL.to_string(),
+        source_url: CAMPUS_DIRECTORY_URL.to_string(),
+    }
+}
+
 /// Fetch live public institutional phone directory from `dzbgs.yulinu.edu.cn`.
 pub async fn fetch_campus_directory_live() -> CoreResult<CampusDirectoryResult> {
     let client = build_public_http_client()?;
@@ -522,6 +600,18 @@ pub async fn fetch_campus_directory_live() -> CoreResult<CampusDirectoryResult> 
         .send()
         .await?;
     let status = resp.status();
+    if status.is_redirection() {
+        let loc = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if loc.to_ascii_lowercase().contains("auth.htm") {
+            return Err(CoreError::Network(
+                "校园黄页动态页受校内/IP 访问限制 (HTTP 302 -> auth.htm)".into(),
+            ));
+        }
+    }
     if !status.is_success() {
         return Err(CoreError::Network(format!(
             "校园黄页页面返回 HTTP {status}"
