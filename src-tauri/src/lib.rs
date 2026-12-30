@@ -269,10 +269,21 @@ async fn open_light_app(
     app_id: Option<String>,
     notification_id: Option<String>,
 ) -> Result<OpenLightAppResult, ApiError> {
-    let target = state
-        .service
-        .resolve_launch_target(app_id.as_deref(), notification_id.as_deref())
-        .map_err(ApiError::from)?;
+    // Public links verified on the university network center website. These
+    // fixed destinations always use the external, cookie-free lane.
+    let public_guide = match (app_id.as_deref(), notification_id.as_deref()) {
+        (Some("public-guide:network-repair"), None) => Some(("网络报修平台", "https://hqbx.yulinu.edu.cn/")),
+        (Some("public-guide:service-hall"), None) => Some(("网上办事大厅介绍", "https://nic.yulinu.edu.cn/zhxy/wsbsdt.htm")),
+        _ => None,
+    };
+    let target = if let Some((title, url)) = public_guide {
+        LaunchTarget::External { url: url.to_string(), title: title.to_string() }
+    } else {
+        state
+            .service
+            .resolve_launch_target(app_id.as_deref(), notification_id.as_deref())
+            .map_err(ApiError::from)?
+    };
 
     match target {
         LaunchTarget::InApp {

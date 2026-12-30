@@ -689,6 +689,19 @@ class LightAppActivity : AppCompatActivity() {
             return !isPrivateOrLoopbackHost(host)
         }
 
+        // Used only after Rust consumes a registered application's external launch token.
+        // Never used for WebView navigation or cookie injection.
+        fun isValidRegisteredLanUri(uri: Uri): Boolean {
+            val scheme = uri.scheme?.lowercase() ?: return false
+            if (scheme != "http" && scheme != "https") return false
+            if (uri.userInfo != null) return false
+            val host = uri.host ?: return false
+            val octets = parseIpv4Bytes(host) ?: return false
+            if (octets.joinToString(".") != host) return false
+            val a = octets[0]
+            val b = octets[1]
+            return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168)
+        }
         private fun isPrivateOrLoopbackHost(rawHost: String): Boolean {
             val host = rawHost.removePrefix("[").removeSuffix("]").trim().lowercase().trimEnd('.')
                 .substringBefore('%')

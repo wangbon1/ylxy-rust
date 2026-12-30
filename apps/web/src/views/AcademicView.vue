@@ -307,11 +307,11 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
       </div>
 
       <!-- Score List (native <label> for keyboard/SR accessibility, NO backdrop-filter on .glass-tile) -->
-      <div v-if="filteredScores.length > 0" class="space-y-2.5">
+      <div v-if="filteredScores.length > 0" class="glass-panel rounded-3xl overflow-hidden">
         <label
           v-for="s in filteredScores"
           :key="s.id"
-          class="glass-tile rounded-2xl p-3.5 flex items-center justify-between gap-3 cursor-pointer"
+          class="list-row list-row-hover p-3.5 flex items-center justify-between gap-3 cursor-pointer"
           :class="excludedIds.includes(s.id) ? 'opacity-50' : ''"
         >
           <div class="flex items-center gap-3 min-w-0">
@@ -319,7 +319,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
               type="checkbox"
               :checked="!excludedIds.includes(s.id)"
               @change="toggleExclude(s.id)"
-              class="w-4 h-4 accent-[#0A6363] dark:accent-[#7AF2E8] rounded shrink-0"
+              class="miku-check"
             />
             <div class="min-w-0">
               <div class="flex items-center gap-2">

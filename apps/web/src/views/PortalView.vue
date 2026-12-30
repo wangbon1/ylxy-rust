@@ -13,9 +13,11 @@ const emit = defineEmits<{
   (e: 'updateNotifications', items: NotificationItem[]): void
   (e: 'updateTodos', items: TodoItem[]): void
   (e: 'openNotice', notificationId: string): void
+  (e: 'toast', message: string, kind: 'error'): void
 }>()
 
-const mode = ref<'notices' | 'todos'>('notices')
+const mode = defineModel<'notices' | 'todos'>('mode', { default: 'notices' })
+const pending = ref<string[]>([])
 const query = ref('')
 const category = ref('全部')
 
@@ -50,37 +52,54 @@ const filteredTodos = computed(() => {
 })
 
 async function clickNotice(n: NotificationItem) {
-  if (!n.isRead) {
-    await api.markNotificationRead(n.id, true)
-    emit(
-      'updateNotifications',
-      props.notifications.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)),
-    )
+  const key = 'notice:' + n.id
+  if (pending.value.includes(key)) return
+  pending.value.push(key)
+  try {
+    if (!n.isRead) {
+      await api.markNotificationRead(n.id, true)
+      emit('updateNotifications', props.notifications.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)))
+    }
+    emit('openNotice', n.id)
+  } catch {
+    emit('toast', '标记通知失败，请重试。', 'error')
+  } finally {
+    pending.value = pending.value.filter((id) => id !== key)
   }
-  emit('openNotice', n.id)
 }
 
-async function toggleTodo(t: TodoItem) {
+async function toggleTodo(t: TodoItem, event: Event) {
+  const input = event.target as HTMLInputElement
+  const key = 'todo:' + t.id
+  if (pending.value.includes(key)) {
+    input.checked = t.completed
+    return
+  }
+  pending.value.push(key)
   const next = !t.completed
-  await api.toggleTodo(t.id, next)
-  emit(
-    'updateTodos',
-    props.todos.map((x) => (x.id === t.id ? { ...x, completed: next } : x)),
-  )
+  try {
+    await api.toggleTodo(t.id, next)
+    emit('updateTodos', props.todos.map((x) => (x.id === t.id ? { ...x, completed: next } : x)))
+  } catch {
+    input.checked = t.completed
+    emit('toast', '更新待办失败，请重试。', 'error')
+  } finally {
+    pending.value = pending.value.filter((id) => id !== key)
+  }
 }
 </script>
 
 <template>
   <div class="space-y-4">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-      <div class="glass-panel inline-flex p-1 rounded-full self-start">
+      <div class="seg self-start">
         <button
           type="button"
-          @click="mode = 'notices'; category = '全部'"
-          class="px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer flex items-center gap-1.5"
+          @click="mode = 'notices'; category = '全部'" :aria-pressed="mode === 'notices'"
+          class="seg-item"
           :class="
             mode === 'notices'
-              ? 'miku-btn-primary'
+              ? 'text-[#0A6363] dark:text-[#7AF2E8]'
               : 'text-[#3B5B64] dark:text-[#9CC7CC] hover:text-[#11252C] dark:hover:text-[#EAFBF9]'
           "
         >
@@ -95,11 +114,11 @@ async function toggleTodo(t: TodoItem) {
         </button>
         <button
           type="button"
-          @click="mode = 'todos'; category = '全部'"
-          class="px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer flex items-center gap-1.5"
+          @click="mode = 'todos'; category = '全部'" :aria-pressed="mode === 'todos'"
+          class="seg-item"
           :class="
             mode === 'todos'
-              ? 'miku-btn-primary'
+              ? 'text-[#0A6363] dark:text-[#7AF2E8]'
               : 'text-[#3B5B64] dark:text-[#9CC7CC] hover:text-[#11252C] dark:hover:text-[#EAFBF9]'
           "
         >
@@ -128,20 +147,20 @@ async function toggleTodo(t: TodoItem) {
         v-for="cat in categories"
         :key="cat"
         @click="category = cat"
-        class="px-3.5 py-1 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition"
-        :class="category === cat ? 'miku-btn-primary' : 'glass-pill hover:border-[#39C5BB]/45'"
+        class="chip" :aria-pressed="category === cat"
       >
         {{ cat }}
       </button>
     </div>
 
-    <div v-if="mode === 'notices'" class="space-y-2.5">
+    <div v-if="mode === 'notices'" :class="filteredNotices.length ? 'glass-panel rounded-3xl overflow-hidden' : ''">
       <button
         type="button"
         v-for="n in filteredNotices"
+        :disabled="pending.includes('notice:' + n.id)"
         :key="n.id"
         @click="clickNotice(n)"
-        class="w-full text-left glass-tile rounded-3xl p-4 cursor-pointer"
+        class="w-full text-left list-row list-row-hover p-4 cursor-pointer"
         :class="!n.isRead ? 'border-l-[3px] border-l-[#E12885]' : ''"
       >
         <div class="flex items-start gap-3">
@@ -178,18 +197,19 @@ async function toggleTodo(t: TodoItem) {
       </div>
     </div>
 
-    <div v-else class="space-y-2.5">
+    <div v-else :class="filteredTodos.length ? 'glass-panel rounded-3xl overflow-hidden' : ''">
       <label
         v-for="t in filteredTodos"
         :key="t.id"
-        class="glass-tile rounded-3xl p-4 flex items-center gap-3 cursor-pointer"
+        class="list-row list-row-hover p-4 flex items-center gap-3 cursor-pointer"
         :class="!t.completed ? 'border-l-[3px] border-l-[#39C5BB]' : ''"
       >
         <input
           type="checkbox"
           :checked="t.completed"
-          @change="toggleTodo(t)"
-          class="w-4 h-4 accent-[#0A6363] dark:accent-[#7AF2E8] rounded shrink-0"
+          :disabled="pending.includes('todo:' + t.id)"
+          @change="toggleTodo(t, $event)"
+          class="miku-check"
         />
         <div class="min-w-0 flex-1">
           <div class="font-semibold text-sm" :class="t.completed ? 'line-through text-[#3B5B64]/75 dark:text-[#9CC7CC]/65' : ''">

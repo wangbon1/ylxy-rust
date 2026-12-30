@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import { themes, type ThemeId } from '../themes'
 import type { AuthStatus, CasChallenge, EndpointConfig, ProviderMode } from '../types'
 import { api, formatKeyBackend, formatRelativeTime, isAndroidBridgeAvailable } from '../api/client'
 import MikuIcons from '../components/MikuIcons.vue'
@@ -11,12 +12,14 @@ const props = defineProps<{
   dbPath: string
   widgetUpdatedAt: number | null
   darkMode: boolean
+  theme: ThemeId
 }>()
 
 const emit = defineEmits<{
   (e: 'authUpdated', auth: AuthStatus): void
   (e: 'endpointsUpdated', cfg: EndpointConfig): void
   (e: 'toggleDark'): void
+  (e: 'setTheme', theme: ThemeId): void
   (e: 'reload'): void
   (e: 'toast', msg: string): void
   (e: 'error', msg: string): void
@@ -141,6 +144,29 @@ onMounted(() => {
 
 <template>
   <div class="space-y-4 max-w-2xl">
+    <section class="glass-panel rounded-3xl p-5 space-y-3" aria-label="外观主题">
+      <div>
+        <h2 class="section-title">外观主题</h2>
+        <p class="mt-1 text-xs text-[#3B5B64] dark:text-[#9CC7CC]">选择配色后立即应用，并在本机保存。</p>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <button
+          v-for="option in themes"
+          :key="option.id"
+          type="button"
+          :aria-pressed="theme === option.id"
+          @click="emit('setTheme', option.id)"
+          class="theme-option rounded-2xl p-2.5 text-left text-xs font-semibold"
+        >
+          <span
+            class="block h-10 rounded-xl mb-2 border border-white/45"
+            :style="{ background: 'linear-gradient(135deg, ' + option.colors[0] + ', ' + option.colors[1] + ')' }"
+          />
+          <span>{{ option.name }}</span>
+          <span v-if="theme === option.id" class="ml-1" aria-hidden="true">✓</span>
+        </button>
+      </div>
+    </section>
     <!-- Account & Mode Card -->
     <div class="relative overflow-hidden glass-panel rounded-3xl p-5 space-y-4">
       <MikuDecor

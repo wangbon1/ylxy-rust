@@ -2235,7 +2235,22 @@ mod tests {
             LaunchTarget::External { ref url, .. } if url == "http://lib.yulinu.edu.cn/opac"
         ));
         assert!(svc.resolve_launch_target(Some("loopback"), None).is_err());
-        assert!(svc.resolve_launch_target(Some("private-ip"), None).is_err());
+        assert!(matches!(
+            svc.resolve_launch_target(Some("private-ip"), None).unwrap(),
+            LaunchTarget::External { ref url, .. } if url == "http://192.168.1.1/"
+        ));
+        for url in [
+            "http://127.0.0.1/",
+            "http://169.254.1.1/",
+            "http://user@192.168.1.1/",
+            "http://192.168.1.1:22/",
+            "file:///tmp/a",
+            "http://[::1]/",
+        ] {
+            assert!(crate::auth::validate_registered_app_external_url(url).is_err(), "{url}");
+        }
+        assert!(crate::auth::validate_external_http_url("http://192.168.98.128/").is_err());
+        assert!(crate::auth::validate_registered_app_external_url("http://192.168.98.128/").is_ok());
         assert!(svc.resolve_launch_target(Some("js-bad"), None).is_err());
         assert!(svc.resolve_launch_target(Some("cas-http"), None).is_err());
         assert!(crate::auth::validate_external_http_url("http://localhost./").is_err());

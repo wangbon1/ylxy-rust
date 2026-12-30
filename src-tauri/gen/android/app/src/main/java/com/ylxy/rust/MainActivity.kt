@@ -151,7 +151,7 @@ class MainActivity : TauriActivity() {
             val uri = try { Uri.parse(targetUrl) } catch (_: Exception) {
                 return "error:目标外部地址无效"
             }
-            if (!LightAppActivity.isValidExternalHttpUri(uri)) {
+            if (!LightAppActivity.isValidExternalHttpUri(uri) && !LightAppActivity.isValidRegisteredLanUri(uri)) {
                 return "error:目标外部地址不符合安全规范"
             }
             return try {

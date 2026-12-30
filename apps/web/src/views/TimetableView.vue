@@ -30,10 +30,23 @@ interface PlacedCourse {
   hasConflict: boolean
 }
 
-const ROW_HEIGHT = 56
+const ROW_HEIGHT_DESKTOP = 56
+const ROW_HEIGHT_NARROW = 62
 const BASE_DAY_MIN_WIDTH = 79
 const CONFLICT_CARD_MIN_WIDTH = 72
+const NARROW_CONFLICT_CARD_MIN_WIDTH = 46
 const TIME_RAIL_WIDTH = 46
+const NARROW_TIME_RAIL_WIDTH = 34
+
+const narrowQuery = typeof window !== 'undefined' ? window.matchMedia('(max-width: 639px)') : null
+const isNarrow = ref(narrowQuery?.matches ?? false)
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1024)
+function syncViewport() {
+  isNarrow.value = narrowQuery?.matches ?? false
+  viewportWidth.value = window.innerWidth
+}
+const ROW_HEIGHT_REF = computed(() => (isNarrow.value ? ROW_HEIGHT_NARROW : ROW_HEIGHT_DESKTOP))
+const railWidth = computed(() => (isNarrow.value ? NARROW_TIME_RAIL_WIDTH : TIME_RAIL_WIDTH))
 
 const selectedWeek = ref(props.timetable.currentWeek || 1)
 const selectedCourse = ref<Course | null>(null)
@@ -133,10 +146,16 @@ watch(selectedCourse, async (course, prev) => {
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('resize', syncViewport)
+  narrowQuery?.addEventListener?.('change', syncViewport)
+  clockTimer = window.setInterval(() => (nowTick.value = Date.now()), 60_000)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('resize', syncViewport)
+  narrowQuery?.removeEventListener?.('change', syncViewport)
+  window.clearInterval(clockTimer)
 })
 
 watch(
@@ -160,8 +179,11 @@ const sections = computed(() => {
   return result.slice(0, maxEnd)
 })
 
+const nowTick = ref(Date.now())
+let clockTimer: number | undefined
+
 const todayDow = computed(() => {
-  const d = new Date().getDay()
+  const d = new Date(nowTick.value).getDay()
   return d === 0 ? 7 : d
 })
 
@@ -175,13 +197,38 @@ const todayCourses = computed(() =>
     .sort((a, b) => a.startSection - b.startSection),
 )
 
-const nextCourse = computed(() => {
-  const now = new Date()
-  const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-  for (const c of todayCourses.value) {
-    const st = props.timetable.sectionTimes.find((s) => s.section === c.startSection)
-    if (st && st.start >= hhmm) return { course: c, start: st.start, end: st.end }
-  }
+
+function nowHHMM(): string {
+  const now = new Date(nowTick.value)
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+}
+
+function courseSpanTimes(c: Course): { start: string; end: string } | null {
+  const s = props.timetable.sectionTimes.find((t) => t.section === c.startSection)
+  if (!s) return null
+  const e = props.timetable.sectionTimes.find((t) => t.section === c.startSection + c.sectionSpan - 1)
+  return { start: s.start, end: e?.end || s.end }
+}
+
+type TodayPhase = 'done' | 'now' | 'upcoming'
+const todayTimeline = computed(() => {
+  const hhmm = nowHHMM()
+  return todayCourses.value.map((c) => {
+    const t = courseSpanTimes(c)
+    let phase: TodayPhase = 'upcoming'
+    if (t && t.end && t.end <= hhmm) phase = 'done'
+    else if (t && t.start <= hhmm) phase = 'now'
+    return { course: c, phase, start: t?.start ?? '', end: t?.end ?? '' }
+  })
+})
+
+const todayDoneCount = computed(() => todayTimeline.value.filter((x) => x.phase === 'done').length)
+
+const heroCourse = computed(() => {
+  const current = todayTimeline.value.find((x) => x.phase === 'now')
+  if (current) return { ...current, label: '正在上课' }
+  const next = todayTimeline.value.find((x) => x.phase === 'upcoming')
+  if (next) return { ...next, label: '下一节' }
   return null
 })
 
@@ -256,22 +303,35 @@ const conflictCount = computed(() =>
   ),
 )
 
+/** Weekend lanes only appear when the term actually schedules something on that day. */
+const visibleDays = computed<number[]>(() => {
+  const days = [1, 2, 3, 4, 5]
+  for (const d of [6, 7]) {
+    if (props.timetable.courses.some((c) => c.dayOfWeek === d)) days.push(d)
+  }
+  if (props.timetable.courses.length === 0) return [1, 2, 3, 4, 5, 6, 7]
+  return days
+})
+
 /** Per-day peak overlap count so conflicting day lanes expand instead of crushing cards. */
 const maxColsByDay = computed<number[]>(() =>
-  [1, 2, 3, 4, 5, 6, 7].map((d) =>
+  visibleDays.value.map((d) =>
     placedByDay.value[d].reduce((max, item) => Math.max(max, item.colCount), 1),
   ),
 )
 
-const dayMinWidths = computed<number[]>(() =>
-  maxColsByDay.value.map((cols) =>
-    cols > 1 ? Math.max(BASE_DAY_MIN_WIDTH, cols * CONFLICT_CARD_MIN_WIDTH) : BASE_DAY_MIN_WIDTH,
-  ),
-)
+const dayMinWidths = computed<number[]>(() => {
+  const base = isNarrow.value ? 0 : BASE_DAY_MIN_WIDTH
+  const per = isNarrow.value ? NARROW_CONFLICT_CARD_MIN_WIDTH : CONFLICT_CARD_MIN_WIDTH
+  return maxColsByDay.value.map((cols) => (cols > 1 ? Math.max(base, cols * per) : base))
+})
 
-const gridMinWidth = computed(() =>
-  Math.max(600, TIME_RAIL_WIDTH + dayMinWidths.value.reduce((sum, w) => sum + w, 0)),
-)
+const gridMinWidth = computed(() => {
+  const sum = railWidth.value + dayMinWidths.value.reduce((s, w) => s + w, 0)
+  return isNarrow.value ? sum : Math.max(600, sum)
+})
+
+const gridOverflows = computed(() => isNarrow.value && gridMinWidth.value > viewportWidth.value - 28)
 
 const gridTemplateColumns = computed(() => {
   const tracks = maxColsByDay.value.map((cols, idx) => {
@@ -279,7 +339,7 @@ const gridTemplateColumns = computed(() => {
     const weight = cols > 1 ? Math.min(cols, 3) * 0.95 : 1
     return `minmax(${minW}px, ${weight.toFixed(2)}fr)`
   })
-  return `${TIME_RAIL_WIDTH}px ${tracks.join(' ')}`
+  return `${railWidth.value}px ${tracks.join(' ')}`
 })
 
 const conflictingCourses = computed<Course[]>(() => {
@@ -295,7 +355,7 @@ const conflictingCourses = computed<Course[]>(() => {
     .sort((a, b) => a.startSection - b.startSection)
 })
 
-// Miku-harmonized translucent macaron-crystal palette (high AA legibility, NO backdrop-filter)
+// Miku translucent crystal palette with a colored edge
 const palette = [
   'bg-[#39C5BB]/20 text-[#084546] border-white/80 border-l-[3px] border-l-[#22B5AB] dark:bg-[#39C5BB]/24 dark:text-[#DEFCFA] dark:border-[#7AF2E8]/28 dark:border-l-[#7AF2E8]',
   'bg-[#4FA8FF]/20 text-[#0F355E] border-white/80 border-l-[3px] border-l-[#3B82F6] dark:bg-[#3B82F6]/24 dark:text-[#DCEEFF] dark:border-[#93C5FD]/26 dark:border-l-[#60A5FA]',
@@ -306,9 +366,26 @@ const palette = [
   'bg-[#06B6D4]/20 text-[#0B404E] border-white/80 border-l-[3px] border-l-[#06B6D4] dark:bg-[#06B6D4]/24 dark:text-[#D4FAFF] dark:border-[#67E8F9]/26 dark:border-l-[#22D3EE]',
   'bg-[#EC6AA0]/20 text-[#66193B] border-white/80 border-l-[3px] border-l-[#EC4899] dark:bg-[#EC4899]/24 dark:text-[#FDEBF5] dark:border-[#F9A8D4]/26 dark:border-l-[#F472B6]',
 ]
+const accentPalette = ['#22B5AB', '#3B82F6', '#E12885', '#7C6AF6', '#10B981', '#F59E0B', '#06B6D4', '#EC4899']
+const accentPaletteDark = ['#7AF2E8', '#60A5FA', '#FF5FA9', '#A78BFA', '#34D399', '#FBBF24', '#22D3EE', '#F472B6']
 
 function courseClass(c: Course) {
   return palette[c.colorIndex % palette.length]
+}
+
+function courseAccent(c: Course) {
+  const index = ((c.colorIndex % accentPalette.length) + accentPalette.length) % accentPalette.length
+  return {
+    '--course-accent': accentPalette[index],
+    '--course-accent-dark': accentPaletteDark[index],
+  }
+}
+
+/** How many lines of course name fit in a card of this height (location keeps 1-2 lines below). */
+function nameLineClamp(span: number): number {
+  const h = span * ROW_HEIGHT_REF.value - 4
+  const reserved = isNarrow.value ? 34 : 22
+  return Math.max(2, Math.floor((h - reserved) / 15))
 }
 
 function sectionTimeLabel(startSection: number, span: number) {
@@ -318,142 +395,154 @@ function sectionTimeLabel(startSection: number, span: number) {
   return `${s.start} - ${e?.end ?? s.end}`
 }
 
-function weekDayDate(dayIndex: number): string {
+function weekDayDate(day: number): string {
   const startStr = props.timetable.term?.startDate
   if (!startStr) return ''
   const [y, m, d] = startStr.split('-').map(Number)
   const base = new Date(y, m - 1, d)
-  base.setDate(base.getDate() + (selectedWeek.value - 1) * 7 + dayIndex)
+  base.setDate(base.getDate() + (selectedWeek.value - 1) * 7 + (day - 1))
   return `${base.getMonth() + 1}/${base.getDate()}`
+}
+
+function isTodayLane(day: number): boolean {
+  return selectedWeek.value === props.timetable.currentWeek && todayDow.value === day
 }
 </script>
 
 <template>
-  <div class="space-y-4">
-    <!-- Today / Next Course Acrylic Stage Hero -->
-    <section
-      class="relative overflow-hidden rounded-3xl miku-hero miku-prism-sheen p-5 text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
-    >
-      <MikuDecor
-        variant="diagonal-prism"
-        tone="white"
-        class-name="absolute inset-y-0 right-0 w-72 h-full opacity-40"
-      />
+  <div class="space-y-3.5 sm:space-y-4">
+    <!-- Today stage hero: the one loud surface on this screen -->
+    <section class="relative overflow-hidden rounded-[28px] miku-hero miku-prism-sheen px-5 pt-4 pb-4.5 text-white">
       <MikuDecor
         variant="equalizer"
         tone="white"
-        class-name="absolute right-3 bottom-0 w-52 h-18 opacity-45"
+        class-name="absolute right-2 bottom-0 w-44 h-16 opacity-25 pointer-events-none"
       />
 
-      <div class="relative z-10 min-w-0">
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <span class="px-2.5 py-0.5 rounded-full bg-[#062B32]/55 border border-white/28 font-medium text-white">
-            {{ timetable.term?.label ?? '尚未同步学期' }}
-          </span>
-          <span class="miku-skew-tag px-2.5 py-0.5 bg-[#B5165B] text-white text-[11px] font-semibold shadow-xs">
-            <span class="inline-flex items-center gap-1.5 tabular-nums">
-              <MikuDecor variant="mini-eq" tone="white" class-name="w-3 h-2.5" />
-              <span>第 {{ timetable.currentWeek || 1 }} 周</span>
-            </span>
+      <div class="relative z-10 flex items-start justify-between gap-3">
+        <div class="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-white/85">
+          <span class="truncate">{{ timetable.term?.label ?? '尚未同步学期' }}</span>
+          <span class="miku-skew-tag px-2 py-0.5 bg-[#B5165B] text-white text-[12px] font-bold tabular-nums">
+            <span>第 {{ timetable.currentWeek || 1 }} 周</span>
           </span>
         </div>
-
-        <div v-if="nextCourse" class="mt-2.5">
-          <h2 class="text-xl font-bold tracking-tight truncate">
-            下一节：{{ nextCourse.course.name }}
-          </h2>
-          <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-white">
-            <span class="px-2.5 py-0.5 rounded-full bg-[#062B32]/52 border border-white/20 tabular-nums font-medium">
-              {{ nextCourse.start }}
-            </span>
-            <span class="px-2.5 py-0.5 rounded-full bg-[#062B32]/52 border border-white/20 font-medium">
-              {{ nextCourse.course.location }}
-            </span>
-            <span
-              v-if="nextCourse.course.teacher"
-              class="px-2.5 py-0.5 rounded-full bg-[#062B32]/52 border border-white/20 font-medium"
-            >
-              {{ nextCourse.course.teacher }}
-            </span>
-          </div>
-        </div>
-
-        <div v-else class="mt-2.5">
-          <h2 class="text-xl font-bold tracking-tight">
-            {{ todayCourses.length > 0 ? '今日课程已全部结束' : '今日暂无课程安排' }}
-          </h2>
-          <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-white">
-            <span class="px-2.5 py-0.5 rounded-full bg-[#062B32]/52 border border-white/20 tabular-nums font-medium">
-              今日 {{ todayCourses.length }} 节课
-            </span>
-            <span class="px-2.5 py-0.5 rounded-full bg-[#062B32]/52 border border-white/20 font-medium">
-              上次同步 {{ formatRelativeTime(lastSyncAt) }}
-            </span>
-          </div>
-        </div>
+        <button
+          type="button"
+          @click="emit('sync')"
+          :disabled="syncing"
+          class="hero-icon-btn shrink-0 h-9 w-9 sm:w-auto sm:px-3.5 text-[13px] font-semibold"
+          :aria-label="syncing ? '正在同步' : '刷新课表'"
+        >
+          <MikuIcons
+            name="refresh"
+            class-name="w-4 h-4 text-[#7AF2E8]"
+            :class="syncing ? 'animate-spin' : ''"
+          />
+          <span class="hidden sm:inline">{{ syncing ? '同步中' : '刷新' }}</span>
+        </button>
       </div>
 
-      <button
-        type="button"
-        @click="emit('sync')"
-        :disabled="syncing"
-        class="relative z-10 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#062B32]/72 hover:bg-[#062B32]/88 border border-[#7AF2E8]/48 text-white active:scale-95 transition text-xs font-semibold backdrop-blur-md cursor-pointer disabled:opacity-60 shrink-0 self-start sm:self-center shadow-sm"
-      >
-        <MikuIcons
-          name="refresh"
-          class-name="w-3.5 h-3.5 text-[#7AF2E8]"
-          :class="syncing ? 'animate-spin' : ''"
-        />
-        <span>{{ syncing ? '同步中...' : '刷新课表' }}</span>
-      </button>
+      <div class="relative z-10 mt-3">
+        <template v-if="heroCourse">
+          <div class="text-[12px] font-semibold text-[#9FF7EF] flex items-center gap-1.5">
+            <span
+              v-if="heroCourse.phase === 'now'"
+              class="w-1.5 h-1.5 rounded-full bg-[#7AF2E8] shadow-[0_0_0_3px_rgba(122,242,232,0.25)]"
+            />
+            {{ heroCourse.label }}
+          </div>
+          <h2 class="mt-0.5 text-[22px] sm:text-2xl font-bold leading-tight tracking-tight line-clamp-2">
+            {{ heroCourse.course.name }}
+          </h2>
+          <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-white/90">
+            <span class="tabular-nums font-semibold">{{ heroCourse.start }}<template v-if="heroCourse.end">–{{ heroCourse.end }}</template></span>
+            <span v-if="heroCourse.course.location">{{ heroCourse.course.location }}</span>
+            <span v-if="heroCourse.course.teacher" class="text-white/75">{{ heroCourse.course.teacher }}</span>
+          </div>
+        </template>
+        <template v-else>
+          <h2 class="text-[22px] sm:text-2xl font-bold leading-tight tracking-tight">
+            {{ todayCourses.length > 0 ? '今天的课都上完了' : '今天没有课' }}
+          </h2>
+          <div class="mt-1.5 text-[13px] text-white/80">
+            上次同步 {{ formatRelativeTime(lastSyncAt) }}
+          </div>
+        </template>
+      </div>
+
+      <!-- Today's rhythm: one segment per course -->
+      <div v-if="todayTimeline.length > 0" class="relative z-10 mt-3.5">
+        <div class="flex gap-1" aria-hidden="true">
+          <span
+            v-for="seg in todayTimeline"
+            :key="seg.course.id"
+            class="h-1.5 flex-1 rounded-full"
+            :class="
+              seg.phase === 'done'
+                ? 'bg-white/30'
+                : seg.phase === 'now'
+                  ? 'bg-[#7AF2E8] shadow-[0_0_8px_rgba(122,242,232,0.7)]'
+                  : heroCourse && seg.course.id === heroCourse.course.id
+                    ? 'bg-white'
+                    : 'bg-white/55'
+            "
+          />
+        </div>
+        <div class="mt-1.5 text-[12px] text-white/75 tabular-nums">
+          今日 {{ todayTimeline.length }} 节课，已上 {{ todayDoneCount }} 节
+        </div>
+      </div>
     </section>
 
-    <!-- Week Switcher Bar -->
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-1.5">
+    <!-- Week switcher -->
+    <div class="flex items-center justify-between gap-2">
+      <div class="seg items-center">
         <button
           type="button"
           @click="selectedWeek = Math.max(1, selectedWeek - 1)"
-          class="glass-tile w-8 h-8 rounded-full flex items-center justify-center text-base font-semibold text-[#0A6363] dark:text-[#7AF2E8] cursor-pointer"
+          :disabled="selectedWeek <= 1"
+          class="w-8 h-8 rounded-full flex items-center justify-center text-lg leading-none text-[#0A6363] dark:text-[#7AF2E8] hover:bg-white/70 dark:hover:bg-white/8 disabled:opacity-35 cursor-pointer transition-colors"
           aria-label="上一周"
         >
           ‹
         </button>
-        <div class="glass-pill px-3.5 py-1.5 rounded-full text-sm font-semibold text-[#11252C] dark:text-[#EAFBF9] flex items-center gap-2 tabular-nums">
+        <div class="px-2 min-w-[86px] text-center text-[14px] font-bold tabular-nums flex items-center justify-center gap-1.5">
           <span>第 {{ selectedWeek }} 周</span>
           <span
             v-if="selectedWeek === timetable.currentWeek"
-            class="miku-chamfer text-[10px] px-2 py-0.5 miku-badge-pink font-semibold"
-          >
-            本周
-          </span>
+            class="w-1.5 h-1.5 rounded-full bg-[#E12885]"
+            title="本周"
+          />
         </div>
         <button
           type="button"
           @click="selectedWeek = Math.min(totalWeeks, selectedWeek + 1)"
-          class="glass-tile w-8 h-8 rounded-full flex items-center justify-center text-base font-semibold text-[#0A6363] dark:text-[#7AF2E8] cursor-pointer"
+          :disabled="selectedWeek >= totalWeeks"
+          class="w-8 h-8 rounded-full flex items-center justify-center text-lg leading-none text-[#0A6363] dark:text-[#7AF2E8] hover:bg-white/70 dark:hover:bg-white/8 disabled:opacity-35 cursor-pointer transition-colors"
           aria-label="下一周"
         >
           ›
         </button>
       </div>
 
-      <div class="flex items-center gap-2">
-        <span
-          v-if="conflictCount > 0"
-          class="miku-chamfer text-[11px] px-2.5 py-1 miku-badge-pink font-semibold"
-        >
-          {{ conflictCount }} 处时间冲突已分栏
-        </span>
+      <div class="flex items-center gap-1.5 min-w-0">
         <button
           type="button"
           v-if="selectedWeek !== timetable.currentWeek"
           @click="selectedWeek = timetable.currentWeek || 1"
-          class="text-xs px-3 py-1.5 rounded-full miku-badge-teal font-semibold cursor-pointer hover:brightness-95 transition"
+          class="chip"
+          aria-pressed="true"
         >
           回到本周
         </button>
-        <span class="glass-pill text-[11px] px-2.5 py-1 rounded-full hidden sm:inline tabular-nums">
+        <span
+          v-else-if="conflictCount > 0"
+          class="text-[12px] px-2.5 py-1 rounded-full miku-badge-pink font-semibold whitespace-nowrap"
+          :title="`${conflictCount} 门课程时间重叠，已并排显示`"
+        >
+          {{ conflictCount }} 门时间冲突
+        </span>
+        <span v-else class="text-[12px] text-[#3B5B64] dark:text-[#9CC7CC] tabular-nums whitespace-nowrap px-1">
           本周 {{ activeCourses.length }} 门课
         </span>
       </div>
@@ -462,7 +551,7 @@ function weekDayDate(dayIndex: number): string {
     <!-- Timetable Sync Warning (Degraded / Cached) -->
     <div
       v-if="timetableStatus"
-      class="overflow-hidden glass-panel rounded-2xl border-l-[3px] border-l-[#B5165B] px-4 py-2.5 flex items-start gap-2.5 text-xs text-[#6B133A] dark:text-[#FFD1E5]"
+      class="overflow-hidden glass-panel rounded-2xl border-l-[3px] border-l-[#B5165B] px-4 py-2.5 flex items-start gap-2.5 text-[12px] text-[#6B133A] dark:text-[#FFD1E5]"
     >
       <MikuIcons name="shield" class-name="w-4 h-4 shrink-0 mt-0.5 text-[#B5165B] dark:text-[#FF85B8]" />
       <span class="min-w-0 flex-1 leading-relaxed [overflow-wrap:anywhere]">
@@ -478,89 +567,85 @@ function weekDayDate(dayIndex: number): string {
     <!-- Empty-Week Jump Hint -->
     <div
       v-if="activeCourses.length === 0 && timetable.courses.length > 0 && nearestActiveWeek !== null"
-      class="glass-panel rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#23434C] dark:text-[#CBEAE8]"
+      class="glass-panel rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#23434C] dark:text-[#CBEAE8]"
     >
-      <span>第 {{ selectedWeek }} 周暂无排课（本学期共 {{ timetable.courses.length }} 门课）</span>
+      <span>第 {{ selectedWeek }} 周没有排课</span>
       <button
         type="button"
         @click="selectedWeek = nearestActiveWeek"
-        class="px-3 py-1 rounded-full miku-badge-teal font-semibold cursor-pointer hover:brightness-95 transition shrink-0"
+        class="chip shrink-0"
+        aria-pressed="true"
       >
         跳到第 {{ nearestActiveWeek }} 周
       </button>
     </div>
 
-    <!-- Mobile Scroll Hint -->
-    <div class="sm:hidden text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] px-1">左右滑动查看完整一周课表</div>
+    <div v-if="gridOverflows" class="text-[12px] text-[#3B5B64] dark:text-[#9CC7CC] px-1">
+      有时间冲突的日期已加宽，左右滑动查看
+    </div>
 
     <!-- Weekly Timetable Grid (overlap-safe adaptive columns per day) -->
     <div class="glass-panel rounded-3xl overflow-x-auto">
       <div :style="{ minWidth: `${gridMinWidth}px` }">
         <!-- Day Headers -->
         <div
-          class="grid border-b border-[#39C5BB]/22 dark:border-[#7AF2E8]/16"
+          class="grid border-b border-[#39C5BB]/20 dark:border-[#7AF2E8]/14"
           :style="{ gridTemplateColumns }"
         >
-          <div class="py-2.5 text-center text-[10px] text-[#3B5B64] dark:text-[#9CC7CC] font-semibold flex items-center justify-center">
-            节次
-          </div>
+          <div />
           <div
-            v-for="(label, idx) in dayLabels"
-            :key="label"
-            class="relative py-2.5 text-center transition"
-            :class="
-              selectedWeek === timetable.currentWeek && todayDow === idx + 1
-                ? 'bg-gradient-to-b from-[#39C5BB]/18 to-[#39C5BB]/6 dark:from-[#7AF2E8]/16 dark:to-[#7AF2E8]/4 text-[#0A6363] dark:text-[#7AF2E8]'
-                : 'text-[#11252C] dark:text-[#EAFBF9]'
-            "
+            v-for="d in visibleDays"
+            :key="'head-' + d"
+            class="relative py-2 text-center"
+            :class="isTodayLane(d) ? 'text-[#0A6363] dark:text-[#7AF2E8]' : 'text-[#11252C] dark:text-[#EAFBF9]'"
           >
-            <div class="text-xs font-semibold flex items-center justify-center gap-1">
-              <span>周{{ label }}</span>
-              <span
-                v-if="selectedWeek === timetable.currentWeek && todayDow === idx + 1"
-                class="w-1.5 h-1.5 rounded-full bg-[#E12885] shadow-[0_0_6px_rgba(225,40,133,0.75)]"
-              />
+            <div class="text-[13px] font-semibold leading-tight">
+              <span class="hidden sm:inline">周</span>{{ dayLabels[d - 1] }}
             </div>
-            <div class="text-[10px] text-[#3B5B64] dark:text-[#9CC7CC] mt-0.5 tabular-nums">
-              {{ weekDayDate(idx) }}
+            <div
+              class="mx-auto mt-0.5 text-[11px] leading-[18px] tabular-nums"
+              :class="
+                isTodayLane(d)
+                  ? 'w-fit px-1.5 rounded-full bg-[#0A6363] text-white dark:bg-[#7AF2E8] dark:text-[#062026] font-semibold'
+                  : 'text-[#3B5B64] dark:text-[#9CC7CC]'
+              "
+            >
+              {{ weekDayDate(d) }}
             </div>
-            <span
-              v-if="selectedWeek === timetable.currentWeek && todayDow === idx + 1"
-              class="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-gradient-to-r from-[#39C5BB] via-[#7AF2E8] to-[#E12885]"
-            />
           </div>
         </div>
 
-        <!-- Body: time rail + 7 relative day columns -->
+        <!-- Body: time rail + relative day columns -->
         <div
           class="grid"
-          :style="{ gridTemplateColumns, height: `${sections.length * ROW_HEIGHT}px` }"
+          :style="{ gridTemplateColumns, height: `${sections.length * ROW_HEIGHT_REF}px` }"
         >
           <!-- Time Rail -->
-          <div class="flex flex-col border-r border-[#39C5BB]/18 dark:border-[#7AF2E8]/14">
+          <div class="flex flex-col">
             <div
               v-for="s in sections"
               :key="'sec-' + s.section"
-              class="border-b border-[#39C5BB]/12 dark:border-[#7AF2E8]/10 flex flex-col items-center justify-center text-[10px] leading-tight text-[#3B5B64] dark:text-[#9CC7CC] tabular-nums"
-              :style="{ height: `${ROW_HEIGHT}px` }"
+              class="flex flex-col items-center justify-center leading-tight tabular-nums"
+              :style="{ height: `${ROW_HEIGHT_REF}px` }"
             >
-              <span class="font-bold text-[#11252C] dark:text-[#EAFBF9]">{{ s.section }}</span>
-              <span class="scale-90">{{ s.start }}</span>
+              <span class="text-[12px] font-bold text-[#11252C] dark:text-[#EAFBF9]">{{ s.section }}</span>
+              <span class="text-[10px] text-[#3B5B64] dark:text-[#9CC7CC]">{{ s.start }}</span>
             </div>
           </div>
 
-          <!-- 7 Day Lanes -->
+          <!-- Day Lanes -->
           <div
-            v-for="d in 7"
+            v-for="d in visibleDays"
             :key="'day-' + d"
-            class="relative border-r border-[#39C5BB]/12 dark:border-[#7AF2E8]/10 last:border-r-0"
-            :class="selectedWeek === timetable.currentWeek && todayDow === d ? 'bg-[#39C5BB]/6 dark:bg-[#7AF2E8]/5' : ''"
+            class="relative"
+            :class="isTodayLane(d) ? 'bg-[#39C5BB]/7 dark:bg-[#7AF2E8]/5' : ''"
           >
             <div
               v-for="s in sections"
               :key="`line-${d}-${s.section}`"
-              class="border-b border-[#39C5BB]/10 dark:border-[#7AF2E8]/8"
-              :style="{ height: `${ROW_HEIGHT}px` }"
+              class="border-t border-dashed border-[#39C5BB]/14 dark:border-[#7AF2E8]/9 first:border-t-0"
+              :class="s.section === 5 || s.section === 9 ? 'border-solid! border-[#39C5BB]/22! dark:border-[#7AF2E8]/14!' : ''"
+              :style="{ height: `${ROW_HEIGHT_REF}px` }"
             />
 
             <button
@@ -568,30 +653,44 @@ function weekDayDate(dayIndex: number): string {
               v-for="item in placedByDay[d]"
               :key="item.course.id"
               @click="openCourseDetail(item.course, $event)"
-              class="absolute miku-course-card rounded-xl border text-left flex flex-col justify-between overflow-hidden active:scale-[0.98] cursor-pointer z-10 min-w-0"
+              class="absolute miku-course-card rounded-[10px] border text-left flex flex-col justify-between overflow-hidden active:scale-[0.98] cursor-pointer z-10 min-w-0"
               :class="[
                 courseClass(item.course),
-                item.hasConflict ? 'px-1.5 py-1 ring-1 ring-[#E12885]/75' : 'p-1.5',
+                isNarrow ? 'px-1 pt-1 pb-1' : 'px-1.5 py-1.5',
+                item.hasConflict ? 'ring-1 ring-[#E12885]/70' : '',
               ]"
               :style="{
-                top: `${(item.course.startSection - 1) * ROW_HEIGHT + 2}px`,
-                height: `${item.course.sectionSpan * ROW_HEIGHT - 4}px`,
+                top: `${(item.course.startSection - 1) * ROW_HEIGHT_REF + 2}px`,
+                height: `${item.course.sectionSpan * ROW_HEIGHT_REF - 4}px`,
                 left: `calc(${(item.colIndex / item.colCount) * 100}% + 2px)`,
                 width: `calc(${(1 / item.colCount) * 100}% - 4px)`,
               }"
             >
+              <span
+                class="course-accent absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
+                :style="courseAccent(item.course)"
+                aria-hidden="true"
+              />
               <span
                 v-if="item.hasConflict"
                 class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#E12885]"
                 aria-hidden="true"
               />
               <div
-                class="text-[11px] font-bold leading-snug line-clamp-2 [overflow-wrap:anywhere]"
-                :class="item.hasConflict ? 'pr-2.5' : 'pr-1'"
+                class="pl-1 font-semibold leading-[15px] overflow-hidden [overflow-wrap:anywhere]"
+                :class="[isNarrow ? 'text-[11.5px]' : 'text-[12px]', item.hasConflict ? 'pr-2' : '']"
+                :style="{
+                  display: '-webkit-box',
+                  WebkitBoxOrient: 'vertical',
+                  WebkitLineClamp: String(nameLineClamp(item.course.sectionSpan)),
+                }"
               >
                 {{ item.course.name }}
               </div>
-              <div class="text-[10px] opacity-90 leading-tight truncate">
+              <div
+                class="pl-1 text-[10px] leading-[13px] opacity-80 [overflow-wrap:anywhere]"
+                :class="isNarrow ? 'line-clamp-2' : 'truncate'"
+              >
                 @{{ item.course.location }}
               </div>
             </button>
@@ -600,87 +699,88 @@ function weekDayDate(dayIndex: number): string {
       </div>
     </div>
 
-    <!-- Course Detail Modal -->
-    <div
-      v-if="selectedCourse"
-      class="fixed inset-0 z-50 bg-[#07141E]/44 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
-      @click.self="closeCourseDetail"
-    >
+    <!-- Course Detail Sheet (teleported so it layers above the mobile dock) -->
+    <Teleport to="body">
       <div
-        ref="modalDialogEl"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="course-modal-title"
-        tabindex="-1"
-        class="relative overflow-hidden glass-panel w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-4 focus:outline-none"
+        v-if="selectedCourse"
+        class="fixed inset-0 z-[60] bg-[#07141E]/48 backdrop-blur-[3px] flex items-end sm:items-center justify-center sm:p-4 miku-fade-in"
+        @click.self="closeCourseDetail"
       >
-        <MikuDecor
-          variant="stage-corner"
-          tone="teal"
-          class-name="absolute right-0 bottom-0 w-36 h-20 opacity-25"
-        />
-
-        <div class="relative z-10 flex items-start justify-between gap-3">
-          <div>
-            <h3 id="course-modal-title" class="text-lg font-bold leading-snug">{{ selectedCourse.name }}</h3>
-            <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span class="miku-chamfer px-2.5 py-0.5 miku-badge-teal font-semibold">
-                周{{ dayLabels[selectedCourse.dayOfWeek - 1] }}
-              </span>
-              <span class="px-2 py-0.5 rounded-full glass-pill tabular-nums">
-                {{ sectionTimeLabel(selectedCourse.startSection, selectedCourse.sectionSpan) }}
-              </span>
-            </div>
-          </div>
-          <button
-            type="button"
-            @click="closeCourseDetail"
-            class="glass-tile w-8 h-8 rounded-full text-[#3B5B64] dark:text-[#9CC7CC] flex items-center justify-center cursor-pointer shrink-0"
-            aria-label="关闭课程详情"
-          >
-            ✕
-          </button>
-        </div>
-
-        <div class="relative z-10 space-y-2.5 text-sm pt-2.5 border-t border-[#39C5BB]/22 dark:border-[#7AF2E8]/16">
-          <div class="flex justify-between gap-4">
-            <span class="text-[#3B5B64] dark:text-[#9CC7CC]">上课地点</span>
-            <span class="font-semibold text-right">{{ selectedCourse.location }}</span>
-          </div>
-          <div class="flex justify-between gap-4">
-            <span class="text-[#3B5B64] dark:text-[#9CC7CC]">任课教师</span>
-            <span class="font-semibold text-right">{{ selectedCourse.teacher }}</span>
-          </div>
-          <div class="flex justify-between gap-4">
-            <span class="text-[#3B5B64] dark:text-[#9CC7CC]">上课周次</span>
-            <span class="font-semibold text-right tabular-nums">{{ formatWeeksBitmap(selectedCourse.weeksBitmap) }}</span>
-          </div>
-          <div v-if="selectedCourse.note" class="flex justify-between gap-4">
-            <span class="text-[#3B5B64] dark:text-[#9CC7CC] shrink-0">备注说明</span>
-            <span class="font-medium text-right">{{ selectedCourse.note }}</span>
-          </div>
-        </div>
-
         <div
-          v-if="conflictingCourses.length > 0"
-          class="relative z-10 pt-3 border-t border-[#E12885]/22 dark:border-[#FF99C8]/20 space-y-2"
+          ref="modalDialogEl"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="course-modal-title"
+          tabindex="-1"
+          class="relative overflow-hidden glass-panel w-full sm:max-w-sm rounded-t-[28px] sm:rounded-3xl px-5 pt-3 sm:pt-5 sheet-safe-bottom sm:pb-5 shadow-2xl focus:outline-none miku-sheet-in text-[#11252C] dark:text-[#EAFBF9]"
         >
-          <div class="text-[11px] font-semibold text-[#A61458] dark:text-[#FF99C8]">
-            同时段冲突课程（点击切换详情）
-          </div>
-          <div class="flex flex-wrap gap-1.5">
+          <div class="sm:hidden mx-auto mb-3 h-1 w-10 rounded-full bg-[#3B5B64]/25 dark:bg-[#9CC7CC]/30" aria-hidden="true" />
+
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 flex gap-3">
+              <span
+                class="course-accent mt-1 w-1 self-stretch rounded-full shrink-0"
+                :style="courseAccent(selectedCourse)"
+                aria-hidden="true"
+              />
+              <div class="min-w-0">
+                <h3 id="course-modal-title" class="text-lg font-bold leading-snug">{{ selectedCourse.name }}</h3>
+                <div class="mt-1 text-[13px] text-[#3B5B64] dark:text-[#9CC7CC] tabular-nums">
+                  周{{ dayLabels[selectedCourse.dayOfWeek - 1] }}
+                  <span class="mx-1">
+                    第 {{ selectedCourse.startSection }}<template v-if="selectedCourse.sectionSpan > 1">–{{ selectedCourse.startSection + selectedCourse.sectionSpan - 1 }}</template> 节
+                  </span>
+                  {{ sectionTimeLabel(selectedCourse.startSection, selectedCourse.sectionSpan) }}
+                </div>
+              </div>
+            </div>
             <button
-              v-for="peer in conflictingCourses"
-              :key="peer.id"
               type="button"
-              @click="switchCourseDetail(peer)"
-              class="px-2.5 py-1 rounded-full miku-badge-pink text-[11px] font-semibold cursor-pointer hover:brightness-95 transition max-w-full truncate"
+              @click="closeCourseDetail"
+              class="w-9 h-9 rounded-full bg-[#0A6363]/8 dark:bg-white/8 hover:bg-[#0A6363]/14 dark:hover:bg-white/14 text-[#3B5B64] dark:text-[#9CC7CC] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+              aria-label="关闭课程详情"
             >
-              {{ peer.name }}
+              ✕
             </button>
+          </div>
+
+          <dl class="mt-4 rounded-2xl bg-white/55 dark:bg-white/5 border border-[#39C5BB]/16 dark:border-[#7AF2E8]/10 text-[14px]">
+            <div class="list-row flex justify-between gap-4 px-4 py-3">
+              <dt class="text-[#3B5B64] dark:text-[#9CC7CC] shrink-0">地点</dt>
+              <dd class="font-semibold text-right">{{ selectedCourse.location || '--' }}</dd>
+            </div>
+            <div class="list-row flex justify-between gap-4 px-4 py-3">
+              <dt class="text-[#3B5B64] dark:text-[#9CC7CC] shrink-0">教师</dt>
+              <dd class="font-semibold text-right">{{ selectedCourse.teacher || '--' }}</dd>
+            </div>
+            <div class="list-row flex justify-between gap-4 px-4 py-3">
+              <dt class="text-[#3B5B64] dark:text-[#9CC7CC] shrink-0">周次</dt>
+              <dd class="font-semibold text-right tabular-nums">{{ formatWeeksBitmap(selectedCourse.weeksBitmap) }}</dd>
+            </div>
+            <div v-if="selectedCourse.note" class="list-row flex justify-between gap-4 px-4 py-3">
+              <dt class="text-[#3B5B64] dark:text-[#9CC7CC] shrink-0">备注</dt>
+              <dd class="font-medium text-right">{{ selectedCourse.note }}</dd>
+            </div>
+          </dl>
+
+          <div v-if="conflictingCourses.length > 0" class="mt-4 space-y-2">
+            <div class="text-[12px] font-semibold text-[#A61458] dark:text-[#FF99C8]">
+              同一时段还有 {{ conflictingCourses.length }} 门课，点击查看
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="peer in conflictingCourses"
+                :key="peer.id"
+                type="button"
+                @click="switchCourseDetail(peer)"
+                class="px-3 py-1.5 rounded-full miku-badge-pink text-[12px] font-semibold cursor-pointer hover:brightness-95 transition max-w-full truncate"
+              >
+                {{ peer.name }}
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </Teleport>
   </div>
 </template>

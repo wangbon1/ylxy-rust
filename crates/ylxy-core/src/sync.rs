@@ -6,7 +6,7 @@ use std::sync::{Arc, RwLock};
 
 use crate::auth::{
     host_matches_any, sanitize_allowed_hosts, validate_auth_url, validate_campus_url,
-    validate_external_http_url, CasClient, BUILTIN_AUTH_HOSTS, BUILTIN_CAMPUS_HOSTS,
+    validate_external_http_url, validate_registered_app_external_url, CasClient, BUILTIN_AUTH_HOSTS, BUILTIN_CAMPUS_HOSTS,
 };
 use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
@@ -781,7 +781,11 @@ impl AppService {
                 })
             }
             Err(campus_err) => {
-                let external = validate_external_http_url(&raw_url)?;
+                let external = if app_id.is_some() {
+                    validate_registered_app_external_url(&raw_url)?
+                } else {
+                    validate_external_http_url(&raw_url)?
+                };
                 if external.scheme().eq_ignore_ascii_case("http")
                     && external
                         .host_str()

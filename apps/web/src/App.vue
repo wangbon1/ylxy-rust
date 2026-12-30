@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { isThemeId, themes, type ThemeId } from './themes'
 import { api, formatKeyBackend, isTauriRuntime } from './api/client'
 import type { BootstrapState } from './types'
 import TimetableView from './views/TimetableView.vue'
@@ -7,22 +8,31 @@ import AcademicView from './views/AcademicView.vue'
 import PortalView from './views/PortalView.vue'
 import LightAppsView from './views/LightAppsView.vue'
 import SettingsView from './views/SettingsView.vue'
+import ContactsView from './views/ContactsView.vue'
 import MikuIcons from './components/MikuIcons.vue'
 import MikuDecor from './components/MikuDecor.vue'
 import mikuBgLight from './assets/miku-bg-light.webp'
 import mikuBgDark from './assets/miku-bg-dark.webp'
 
-type TabKey = 'timetable' | 'academic' | 'portal' | 'apps' | 'settings'
+type TabKey = 'timetable' | 'academic' | 'portal' | 'apps' | 'contacts' | 'settings'
 
-const tabs: { key: TabKey; label: string }[] = [
-  { key: 'timetable', label: '课表' },
-  { key: 'academic', label: '成绩' },
-  { key: 'portal', label: '通知' },
-  { key: 'apps', label: '应用' },
-  { key: 'settings', label: '设置' },
+const tabs: { key: TabKey; label: string; title: string }[] = [
+  { key: 'timetable', label: '课表', title: '智慧榆苑轻享' },
+  { key: 'academic', label: '成绩', title: '成绩与考试' },
+  { key: 'portal', label: '通知', title: '通知与待办' },
+  { key: 'apps', label: '应用', title: '校园应用' },
+  { key: 'contacts', label: '通讯录', title: '校园通讯录' },
+  { key: 'settings', label: '设置', title: '设置' },
 ]
 
 const activeTab = ref<TabKey>('timetable')
+const portalMode = ref<'notices' | 'todos'>('notices')
+const activeTitle = computed(
+  () => tabs.find((t) => t.key === activeTab.value)?.title ?? '智慧榆苑轻享',
+)
+const unreadNotices = computed(
+  () => state.value?.notifications.filter((n) => !n.isRead).length ?? 0,
+)
 const state = ref<BootstrapState | null>(null)
 const loading = ref(true)
 const syncing = ref(false)
@@ -30,6 +40,7 @@ const toastMsg = ref('')
 const toastKind = ref<'info' | 'error'>('info')
 const errorBanner = ref('')
 const darkMode = ref(false)
+const theme = ref<ThemeId>('mint')
 
 let toastTimer: number | undefined
 function showToast(msg: string, kind: 'info' | 'error' = 'info') {
@@ -75,10 +86,25 @@ const moduleLabels: Record<string, string> = {
   light_apps: '轻应用',
 }
 
+function setTheme(id: ThemeId) {
+  const selected = themes.find((item) => item.id === id)!
+  theme.value = id
+  darkMode.value = selected.dark
+  document.documentElement.classList.toggle('dark', selected.dark)
+  document.documentElement.dataset.theme = id
+  localStorage.setItem('ylxy-theme', id)
+  localStorage.setItem('ylxy-dark', selected.dark ? '1' : '0')
+  if (!selected.dark) localStorage.setItem('ylxy-light-theme', id)
+}
+
 function toggleDark() {
-  darkMode.value = !darkMode.value
-  document.documentElement.classList.toggle('dark', darkMode.value)
-  localStorage.setItem('ylxy-dark', darkMode.value ? '1' : '0')
+  const previous = localStorage.getItem('ylxy-light-theme')
+  setTheme(darkMode.value ? (isThemeId(previous) && previous !== 'night' ? previous : 'mint') : 'night')
+}
+
+function restoreTheme() {
+  const saved = localStorage.getItem('ylxy-theme')
+  setTheme(isThemeId(saved) ? saved : localStorage.getItem('ylxy-dark') === '1' ? 'night' : 'mint')
 }
 
 async function loadBootstrap() {
@@ -173,10 +199,7 @@ async function handleOpenNotice(notificationId: string) {
 }
 
 onMounted(() => {
-  if (localStorage.getItem('ylxy-dark') === '1') {
-    darkMode.value = true
-    document.documentElement.classList.add('dark')
-  }
+  restoreTheme()
   window.__onYlxySafeInsets = applySafeInsets
   try {
     const rawInsets = window.YlxyAndroid?.getSafeInsetsJson?.()
@@ -241,11 +264,6 @@ onMounted(() => {
           class="relative w-10 h-10 rounded-2xl miku-btn-primary flex items-center justify-center shrink-0"
         >
           <MikuIcons name="brand" class-name="w-6 h-6 text-white" />
-          <span
-            class="miku-chamfer absolute -bottom-1 -right-1.5 px-1.5 py-0.5 bg-[#BE185D] text-[8px] leading-none font-bold text-white shadow-xs tabular-nums"
-          >
-            01
-          </span>
         </div>
         <div class="min-w-0">
           <div class="font-bold text-sm leading-tight truncate text-[#11252C] dark:text-[#EAFBF9]">
@@ -283,16 +301,18 @@ onMounted(() => {
             <MikuIcons :name="t.key" class-name="w-4.5 h-4.5 shrink-0" />
             <span>{{ t.label }}</span>
           </span>
-          <span v-if="activeTab === t.key" class="flex items-center gap-1.5">
-            <MikuDecor
-              variant="mini-eq"
-              :tone="darkMode ? 'dark' : 'light'"
-              class-name="w-3.5 h-3"
-            />
-            <span
-              class="w-1.5 h-1.5 rounded-full bg-[#E12885] shadow-[0_0_8px_rgba(225,40,133,0.75)]"
-            />
+          <span
+            v-if="t.key === 'portal' && unreadNotices > 0 && activeTab !== t.key"
+            class="min-w-5 h-5 px-1.5 rounded-full bg-[#D61F7A] text-white text-[11px] font-bold leading-5 text-center tabular-nums"
+          >
+            {{ unreadNotices > 99 ? '99+' : unreadNotices }}
           </span>
+          <MikuDecor
+            v-if="activeTab === t.key"
+            variant="mini-eq"
+            :tone="darkMode ? 'dark' : 'light'"
+            class-name="w-3.5 h-3"
+          />
         </button>
       </nav>
 
@@ -332,11 +352,8 @@ onMounted(() => {
             <div class="flex items-center gap-2.5 min-w-0">
               <div class="relative w-8 h-8 rounded-xl miku-btn-primary flex items-center justify-center shrink-0">
                 <MikuIcons name="brand" class-name="w-5 h-5 text-white" />
-                <span class="miku-chamfer absolute -bottom-0.5 -right-1 px-1 py-0.5 bg-[#BE185D] text-[7px] leading-none font-bold text-white tabular-nums">
-                  01
-                </span>
               </div>
-              <span class="font-bold text-sm truncate">智慧榆苑轻享</span>
+              <span class="font-bold text-[15px] tracking-tight truncate">{{ activeTitle }}</span>
             </div>
 
             <div class="flex items-center gap-2 shrink-0">
@@ -423,11 +440,13 @@ onMounted(() => {
           />
           <PortalView
             v-else-if="activeTab === 'portal'"
+            v-model:mode="portalMode"
             :notifications="state.notifications"
             :todos="state.todos"
             @update-notifications="(items) => (state!.notifications = items)"
             @update-todos="(items) => (state!.todos = items)"
             @open-notice="handleOpenNotice"
+            @toast="showToast"
           />
           <LightAppsView
             v-else-if="activeTab === 'apps'"
@@ -435,11 +454,14 @@ onMounted(() => {
             :auth-mode="state.auth.mode"
             :syncing="syncing"
             :module-statuses="state.moduleStatuses"
+            @navigate="(tab) => (activeTab = tab)"
+            @open-todos="portalMode = 'todos'; activeTab = 'portal'"
             @update-apps="(apps) => (state!.lightApps = apps)"
             @open-app="handleOpenApp"
             @sync="handleSync(false)"
             @toast="showToast"
           />
+          <ContactsView v-else-if="activeTab === 'contacts'" />
           <SettingsView
             v-else-if="activeTab === 'settings'"
             :auth="state.auth"
@@ -447,9 +469,11 @@ onMounted(() => {
             :db-path="state.dbPath"
             :widget-updated-at="state.widgetUpdatedAt"
             :dark-mode="darkMode"
+            :theme="theme"
             @auth-updated="(a) => (state!.auth = a)"
             @endpoints-updated="(c) => (state!.endpoints = c)"
             @toggle-dark="toggleDark"
+            @set-theme="setTheme"
             @reload="loadBootstrap"
             @toast="showToast"
             @error="showError"
@@ -460,26 +484,29 @@ onMounted(() => {
 
     <!-- Mobile Floating Capsule Bottom Dock -->
     <nav class="md:hidden mobile-dock-offset fixed inset-x-3 z-30" aria-label="底部导航">
-      <div class="glass-chrome rounded-full px-1.5 py-1.5 grid grid-cols-5 gap-0.5">
+      <div class="glass-chrome rounded-[26px] px-1.5 py-1.5 grid grid-cols-6 gap-0.5">
         <button
           v-for="t in tabs"
           :key="t.key"
           type="button"
           @click="activeTab = t.key"
           :aria-current="activeTab === t.key ? 'page' : undefined"
-          class="relative py-1.5 rounded-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition cursor-pointer"
+          class="relative h-12 rounded-[20px] flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors cursor-pointer"
           :class="
             activeTab === t.key
               ? 'miku-nav-active font-semibold'
-              : 'text-[#3B5B64] dark:text-[#9CC7CC]'
+              : 'border border-transparent font-medium text-[#3B5B64] dark:text-[#9CC7CC]'
           "
         >
-          <MikuIcons :name="t.key" class-name="w-4.5 h-4.5" />
-          <span>{{ t.label }}</span>
+          <MikuIcons :name="t.key" class-name="w-5 h-5" />
+          <span class="leading-none">{{ t.label }}</span>
           <span
-            v-if="activeTab === t.key"
-            class="absolute top-1 right-3.5 w-1.5 h-1.5 rounded-full bg-[#E12885] shadow-[0_0_6px_rgba(225,40,133,0.8)]"
-          />
+            v-if="t.key === 'portal' && unreadNotices > 0"
+            class="absolute top-1.5 left-1/2 ml-1.5 min-w-4 h-4 px-1 rounded-full bg-[#D61F7A] text-white text-[10px] font-bold leading-4 text-center tabular-nums"
+            :aria-label="`${unreadNotices} 条未读`"
+          >
+            {{ unreadNotices > 99 ? '99+' : unreadNotices }}
+          </span>
         </button>
       </div>
     </nav>

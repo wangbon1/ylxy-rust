@@ -86,6 +86,22 @@ defineProps<{
     <circle cx="17" cy="7" r="1.1" fill="#E12885" stroke="none" />
   </svg>
 
+  <svg
+    v-else-if="name === 'contacts'"
+    :class="className"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.75"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="5" y="3" width="15" height="18" rx="3" fill="currentColor" fill-opacity=".12" />
+    <path d="M3 7h4M3 12h4M3 17h4" />
+    <circle cx="12.7" cy="9" r="2.3" />
+    <path d="M8.8 17c.4-2.4 1.8-3.6 3.9-3.6s3.5 1.2 3.9 3.6" />
+  </svg>
   <!-- Settings -->
   <svg
     v-else-if="name === 'settings'"

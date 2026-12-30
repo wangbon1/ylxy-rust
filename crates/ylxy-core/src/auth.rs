@@ -333,6 +333,24 @@ pub fn validate_external_http_url(raw_url: &str) -> CoreResult<Url> {
     Ok(url)
 }
 
+/// Registered light apps may open an RFC1918 IPv4 literal in the system browser.
+/// This never authorizes a WebView or cookie injection. Notices keep the stricter validator.
+pub fn validate_registered_app_external_url(raw_url: &str) -> CoreResult<Url> {
+    if let Ok(url) = validate_external_http_url(raw_url) {
+        return Ok(url);
+    }
+    let url = Url::parse(raw_url.trim())
+        .map_err(|e| CoreError::DisallowedUrl(format!("无效 URL ({e})")))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_private())
+        || !matches!(url.port(), None | Some(80 | 443 | 1024..=65535))
+    {
+        return Err(CoreError::DisallowedUrl("不允许的校园应用地址".into()));
+    }
+    Ok(url)
+}
 /// Resolve a relative or absolute redirect Location against `current` and validate against campus trust anchors.
 pub fn validate_redirect_hop(
     current: &Url,
