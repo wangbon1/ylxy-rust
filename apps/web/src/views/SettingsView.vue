@@ -22,6 +22,7 @@ const emit = defineEmits<{
   (e: 'error', msg: string): void
 }>()
 
+const isAndroid = isAndroidBridgeAvailable()
 const studentId = ref(props.auth.studentId ?? '')
 const password = ref('')
 const captcha = ref('')
@@ -54,7 +55,7 @@ async function switchMode(mode: ProviderMode) {
     const auth = await api.setProviderMode(mode)
     emit('authUpdated', auth)
     emit('toast', mode === 'mock' ? '已切换至离线演示模式' : '已切换至校园实网模式')
-    if (mode === 'ylu_web') {
+    if (mode === 'ylu_web' && !isAndroid) {
       await loadChallenge()
     } else {
       challenge.value = null
@@ -76,7 +77,7 @@ async function handleLogin() {
   } catch (err: unknown) {
     const e = err as { code?: string; message?: string }
     emit('error', e.message ?? String(err))
-    if (props.auth.mode === 'ylu_web') {
+    if (props.auth.mode === 'ylu_web' && !isAndroid) {
       await loadChallenge()
     }
   } finally {
@@ -122,7 +123,7 @@ async function handleClearCache() {
 }
 
 onMounted(() => {
-  if (props.auth.mode === 'ylu_web' && !props.auth.loggedIn) {
+  if (props.auth.mode === 'ylu_web' && !props.auth.loggedIn && !isAndroid) {
     loadChallenge()
   }
 })
@@ -201,7 +202,43 @@ onMounted(() => {
         </button>
       </div>
 
-      <form @submit.prevent="handleLogin" class="relative z-10 space-y-2.5 pt-3 border-t border-[#39C5BB]/22 dark:border-[#7AF2E8]/16">
+      <!-- Android YLU Web Mode: primary WebView auth (avoids rustls legacy TLS 1.2 CBC failure) -->
+      <div
+        v-if="auth.mode === 'ylu_web' && isAndroid"
+        class="relative z-10 space-y-3 pt-3 border-t border-[#39C5BB]/22 dark:border-[#7AF2E8]/16"
+      >
+        <p class="text-xs text-[#3B5B64] dark:text-[#9CC7CC] leading-relaxed">
+          Android 端通过系统安全 WebView 完成官方认证与图形验证码，并经单次原生令牌同步门户与正方教务会话（前端脚本不可读取 Cookie）。
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <button
+            type="button"
+            @click="openWebAuth"
+            class="px-5 py-2.5 rounded-full miku-btn-primary text-xs font-semibold cursor-pointer"
+          >
+            统一身份网页登录（门户 + 教务）
+          </button>
+          <button
+            v-if="auth.loggedIn"
+            type="button"
+            @click="handleLogout"
+            class="px-4 py-2.5 rounded-full miku-badge-pink text-xs font-semibold ml-auto cursor-pointer hover:brightness-95 transition"
+          >
+            退出登录
+          </button>
+        </div>
+
+        <div class="rounded-2xl bg-[#FFFBEB]/92 dark:bg-[#3A280A]/76 border border-[#F59E0B]/45 px-3.5 py-2.5 text-[11px] text-[#853D0A] dark:text-[#FDE68A] leading-relaxed">
+          注意：当前学校融合门户（newportal.yulinu.edu.cn:4106）仅提供明文 HTTP，统一认证登录走 HTTPS，但门户业务会话与同步流量不具备 TLS 传输加密，请在可信校园网内或配置 HTTPS WebVPN 后使用。
+        </div>
+
+        <p class="text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] leading-relaxed pt-1">
+          已接入 cas.yulinu.edu.cn（RSA + 验证码）、newportal.yulinu.edu.cn:4106 融合门户（通知、待办、轻应用目录及课表兜底）与正方教务 jwxt.yulinu.edu.cn（整学期课表、成绩与考试查询）。
+        </p>
+      </div>
+
+      <!-- Desktop / Mock Mode: inline form login -->
+      <form v-else @submit.prevent="handleLogin" class="relative z-10 space-y-2.5 pt-3 border-t border-[#39C5BB]/22 dark:border-[#7AF2E8]/16">
         <input
           v-model="studentId"
           type="text"
