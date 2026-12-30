@@ -123,7 +123,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 ## 常见问题
 
 **Q：克隆后可以直接运行看界面吗？**  
-可以。项目默认使用内置 **离线演示（Mock）** 数据，无需任何真实账号即可完整体验课表、成绩/GPA、考试、通知、待办与轻应用界面。
+完成上面的 `pnpm install` 后，在仓库根目录运行 `pnpm dev:web`，用浏览器打开终端显示的本地地址即可预览界面。按 `Ctrl+C` 停止开发服务器。测试原生功能时，请按上面的步骤构建对应平台的客户端。
+
+项目默认使用内置 **离线演示（Mock）** 数据，无需任何真实账号即可完整体验课表、成绩/GPA、考试、通知、待办与轻应用界面。
 
 **Q：Android 端登录时为什么建议用「网页认证兜底」？**  
 因为学校 CAS 服务端目前仅协商旧版 TLS 1.2 CBC 套件，Android 端 `rustls` 会握手失败；内置的干净 System WebView（BoringSSL）可由用户本人完成登录与验证码后，自动在同会话中同步门户与教务 Cookie，并通过单次随机 JNI 令牌交给 Rust，全程不向 JS 暴露明文 Cookie。
