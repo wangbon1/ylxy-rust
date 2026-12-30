@@ -11,6 +11,8 @@ function Invoke-Checked([string]$Label, [scriptblock]$Cmd) {
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+Invoke-Checked "version parity check" { & (Join-Path $PSScriptRoot 'version.ps1') -Check }
+
 # Dynamically resolve MinGW bin directory (no hardcoded username)
 $mingwCandidates = @()
 if ($env:MINGW_BIN) { $mingwCandidates += $env:MINGW_BIN }

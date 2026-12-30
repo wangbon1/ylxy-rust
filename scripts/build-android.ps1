@@ -39,6 +39,8 @@ function Write-ArtifactInfo([string]$Label, [string]$Path) {
 
 $root = Split-Path -Parent $PSScriptRoot
 
+Invoke-Checked "version parity check" { & (Join-Path $PSScriptRoot 'version.ps1') -Check }
+
 # Dynamically resolve toolchain directories (no hardcoded username)
 $toolsDir = if ($env:TOOLS_DIR) { $env:TOOLS_DIR } else { Join-Path $env:USERPROFILE 'tools' }
 $javaHome = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { Join-Path $toolsDir 'jdk-17' }

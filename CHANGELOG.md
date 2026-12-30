@@ -4,9 +4,33 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 ### Added
-- 补充开源公开仓库全套文档：`README.md`、`DISCLAIMER.md`（非官方与高校合规免责声明）、`SECURITY.md`（安全声明与漏洞披露政策）、`LICENSE`（MIT）与 `CHANGELOG.md`。
-- `scripts/build-android.ps1` 支持按本机 `$CARGO_HOME` 与 `Cargo.lock` 自动生成 `tauri.settings.gradle`，消除跨设备路径依赖。
+- **已核验校园服务注册表**：统一维护 Builtin 服务元数据与双通道启动策略——教务系统、研究生系统、一网通办走 `InApp` 校内免登通道；后勤报修、我的借阅、图书馆统一检索、学习通、学院邮箱、网上办事大厅介绍走零 Cookie 系统浏览器通道（保留 `public-guide:network-repair` 别名）。
+- **图书馆公开服务**：接入 `findyulinu.libsp.cn` 借阅排行（Top 30/145）、新书通报、馆藏统一检索与热搜 Top 10 关键词。
+- **一网通办公开办事目录**：接入 `ywtb.yulinu.edu.cn:5206` 29 个部门、66 项公开服务、热门办事与累计/今日办理统计。
+- **空闲教室查询**：按标准正方教务 V9.0 协议接入 `cdjy_cxKxcdlb.html` 周次/节次位图查询与前端筛选弹窗。
+- **「今日日程」本地聚合弹窗**：基于本地已同步课表、未来 7 天考试与待办自动聚合展示。
+- **校方公开办公电话黄页**：同步 `dzbgs.yulinu.edu.cn` 机构座机与书记/校长信箱，并与「我的本地联系人」分区共存、互不影响。
+- **工程与 CLI**：新增统一版本管理脚本 `scripts/version.ps1`（构建前自动校验 5 处版本号与 `versionCode` 一致）；新增 `ylxy-cli` 只读探测/冒烟子命令（`light-apps`、`probe-jwxt-classrooms`、`library-hot`、`campus-directory`、`ywtb-catalog`）；补充 `README.md` 章节导航、离线演示步骤与全套开源文档（`DISCLAIMER.md`、`SECURITY.md`、`LICENSE`、`CHANGELOG.md`）。
+- **Android 自动化**：`scripts/build-android.ps1` 支持按本机 `$CARGO_HOME` 与 `Cargo.lock` 自动生成 `tauri.settings.gradle`，消除跨设备路径依赖。
+
+### Changed
+- 收敛轻应用内置入口至 `ylxy-core` 单一真源（`open_light_app` 移除硬编码路由），优化校园服务分组并将待接入清单从 16 项精简至 5 项（借阅报告、校园接诉即办、问卷调查、同学寄语、校园地图）。
+- 支持 `sync_all` 并发同步与会话过期单飞续期，Android 端 `ylu_web` 默认优先引导网页认证兜底。
+
+### Fixed
+- 修复演示/实网模式双向隔离与旧版 mock 残留数据自愈清理问题。
+- 修复正方成绩/考试请求头与 `sortName` 空格编码对齐问题。
+- 修复门户单周课表覆盖整学期缓存的问题（改为 `ModuleFetch::Degraded`）及 `sanitize_term_start_date` 开学日期自愈。
+- 修复 Android 状态栏/底部安全区滚动穿帮、课表冲突列展示及模态弹窗焦点陷阱与关闭恢复。
+- 修正过时的成绩/考试未适配提示文案，并补齐 `59.75.98.3` 与 `192.168.*` 内网错误识别。
+
+### Security
+- SQLite 升级至 `PRAGMA user_version = 3`，Cookie 采用 AES-256-GCM 全属性行级 AAD (`v2`) 绑定并对旧版 `v0`/`v1` 数据透明升级。
+- 强化双通道轻应用隔离，并在 `LightAppActivity` 中对齐 Rust 端口范围与 RFC 4291 私网校验。
+- 公开服务使用独立零 Cookie HTTP/1.1 客户端（禁止重定向），绝不共享 `CasClient` 会话；校方黄页解析强制拦截 11 位手机号防止 PII 落库或展示；`network_security_config.xml` 保持仅 debug 允许 `localhost`。
 
 ## [0.1.0] - 2026-12-29
 
