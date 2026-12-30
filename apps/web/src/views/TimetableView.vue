@@ -113,6 +113,22 @@ const activeCourses = computed(() =>
   props.timetable.courses.filter((c) => isCourseActiveInWeek(c.weeksBitmap, selectedWeek.value)),
 )
 
+const nearestActiveWeek = computed<number | null>(() => {
+  if (activeCourses.value.length > 0 || props.timetable.courses.length === 0) return null
+  let best: number | null = null
+  let bestDist = Number.POSITIVE_INFINITY
+  for (let w = 1; w <= totalWeeks.value; w++) {
+    if (props.timetable.courses.some((c) => isCourseActiveInWeek(c.weeksBitmap, w))) {
+      const dist = Math.abs(w - selectedWeek.value)
+      if (dist < bestDist) {
+        bestDist = dist
+        best = w
+      }
+    }
+  }
+  return best
+})
+
 /** Split overlapping courses on each day into side-by-side columns so no card is ever hidden. */
 const placedByDay = computed<Record<number, PlacedCourse[]>>(() => {
   const result: Record<number, PlacedCourse[]> = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [] }
@@ -326,6 +342,21 @@ function weekDayDate(dayIndex: number): string {
           本周 {{ activeCourses.length }} 门课
         </span>
       </div>
+    </div>
+
+    <!-- Empty-Week Jump Hint -->
+    <div
+      v-if="activeCourses.length === 0 && timetable.courses.length > 0 && nearestActiveWeek !== null"
+      class="glass-panel rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#23434C] dark:text-[#CBEAE8]"
+    >
+      <span>第 {{ selectedWeek }} 周暂无排课（本学期共 {{ timetable.courses.length }} 门课）</span>
+      <button
+        type="button"
+        @click="selectedWeek = nearestActiveWeek"
+        class="px-3 py-1 rounded-full miku-badge-teal font-semibold cursor-pointer hover:brightness-95 transition shrink-0"
+      >
+        跳到第 {{ nearestActiveWeek }} 周
+      </button>
     </div>
 
     <!-- Mobile Scroll Hint -->

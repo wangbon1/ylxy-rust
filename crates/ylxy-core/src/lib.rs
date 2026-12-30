@@ -1474,4 +1474,149 @@ mod tests {
 
         server.abort();
     }
+
+    #[test]
+    fn test_jwxt_timetable_heals_poisoned_portal_start_date() {
+        let sample = serde_json::json!({
+            "xsxx": { "XNM": "2026", "XNMC": "2026-2027", "XQM": "3", "XQMMC": "1" },
+            "kbList": []
+        });
+        let (healed_terms, _) = parse_jwxt_timetable_json(&sample, Some("2026-12-28")).unwrap();
+        assert_eq!(healed_terms[0].start_date, "2026-08-31");
+
+        let (kept_terms, _) = parse_jwxt_timetable_json(&sample, Some("2026-09-07")).unwrap();
+        assert_eq!(kept_terms[0].start_date, "2026-09-07");
+    }
+
+    #[tokio::test]
+    async fn test_jwxt_exams_request_encodes_space_and_sends_json_headers() {
+        use crate::providers::{ylu_web::YluWebProvider, CampusProvider, ModuleFetch};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://127.0.0.1:{}", addr.port());
+        let captured = Arc::new(tokio::sync::Mutex::new(String::new()));
+        let captured_srv = captured.clone();
+
+        let server = tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            loop {
+                let n = sock.read(&mut tmp).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                let txt = String::from_utf8_lossy(&buf);
+                if let Some(hdr_end) = txt.find("\r\n\r\n") {
+                    let hdrs = &txt[..hdr_end];
+                    let content_len = hdrs
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= hdr_end + 4 + content_len {
+                        break;
+                    }
+                }
+            }
+            *captured_srv.lock().await = String::from_utf8_lossy(&buf).into_owned();
+            let body = r#"{"items":[{"kch":"CS101","kcmc":"编译原理","kssj":"2027-01-07(10:10-12:00)","cdmc":"教学楼101","zwh":"14","ksfs":"笔试","ksmc":"2026-2027-1期末考试","xnm":"2026","xqm":"3"}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json;charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        });
+
+        let db = Database::open_in_memory().unwrap();
+        let cfg = EndpointConfig {
+            portal_base: base.clone(),
+            campus_base: base.clone(),
+            cas_login_url: format!("{base}/login"),
+            webvpn_prefix: Some(base.clone()),
+            allowed_hosts: vec!["127.0.0.1".into()],
+        };
+        let cas = Arc::new(crate::auth::CasClient::new(db, cfg).unwrap());
+        let provider = YluWebProvider::new(cas);
+        let fetched = provider.fetch_exams().await.unwrap();
+        let ModuleFetch::Data(exams) = fetched else {
+            panic!("expected exam data");
+        };
+        assert_eq!(exams.len(), 1);
+        assert_eq!(exams[0].course_name, "编译原理");
+
+        let raw_req = captured.lock().await.clone();
+        let lower_req = raw_req.to_ascii_lowercase();
+        let body = raw_req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+        assert!(body.contains("queryModel.sortName=+"), "body was: {body}");
+        assert!(!body.contains("%2B") && !body.contains("%2b"), "body was: {body}");
+        assert!(lower_req.contains("accept: application/json"), "req: {raw_req}");
+        assert!(lower_req.contains(&format!("origin: {base}")), "req: {raw_req}");
+        assert!(
+            lower_req.contains("layout=default") && lower_req.contains("referer:"),
+            "req: {raw_req}"
+        );
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn test_jwxt_non_json_html_error_includes_status_and_title() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://127.0.0.1:{}", addr.port());
+
+        let server = tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            let body = "\n\n\n\n\n<html><head><title>系统提示</title></head><body>error</body></html>";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html;charset=UTF-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        });
+
+        let db = Database::open_in_memory().unwrap();
+        let cfg = EndpointConfig {
+            portal_base: base.clone(),
+            campus_base: base.clone(),
+            cas_login_url: format!("{base}/login"),
+            webvpn_prefix: Some(base.clone()),
+            allowed_hosts: vec!["127.0.0.1".into()],
+        };
+        let cas = crate::auth::CasClient::new(db, cfg).unwrap();
+        let target = format!("{base}/jwglxt/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105");
+        let err = cas
+            .jwxt_post_form_json(&target, &[])
+            .await
+            .unwrap_err();
+        match err {
+            CoreError::ParseChanged { module, detail } => {
+                assert_eq!(module, "jwxt_api");
+                assert!(detail.contains("HTTP 200"), "detail: {detail}");
+                assert!(detail.contains("系统提示"), "detail: {detail}");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+
+        server.abort();
+    }
 }

@@ -190,17 +190,21 @@ impl CampusProvider for YluWebProvider {
     async fn fetch_exams(&self) -> CoreResult<ModuleFetch<Vec<Exam>>> {
         let db = self.client.db().clone();
         let (xnm, xqm) = tokio::task::spawn_blocking(move || -> CoreResult<(String, String)> {
-            let terms = db.list_terms()?;
-            let current = terms
-                .iter()
-                .find(|t| t.is_current)
-                .or_else(|| terms.first());
-            if let Some(term) = current {
-                if let Some((xn, mapped_xqm)) = map_term_id_to_xnm_xqm(&term.term_id) {
-                    return Ok((xn, mapped_xqm));
+            if db.get_meta("cache_mode")?.as_deref() == Some("ylu_web") {
+                let terms = db.list_terms()?;
+                let current = terms
+                    .iter()
+                    .find(|t| t.is_current)
+                    .or_else(|| terms.first());
+                if let Some(term) = current {
+                    if let Some((xn, mapped_xqm)) = map_term_id_to_xnm_xqm(&term.term_id) {
+                        if !mapped_xqm.is_empty() {
+                            return Ok((xn, mapped_xqm));
+                        }
+                    }
                 }
             }
-            Ok((String::new(), String::new()))
+            Ok(infer_current_xnm_xqm())
         })
         .await
         .map_err(|e| CoreError::Storage(e.to_string()))??;
@@ -218,9 +222,10 @@ impl CampusProvider for YluWebProvider {
             ("nd", nd),
             ("queryModel.showCount", "50".to_string()),
             ("queryModel.currentPage", "1".to_string()),
-            ("queryModel.sortName", "+".to_string()),
+            // Space encodes to `queryModel.sortName=+` in application/x-www-form-urlencoded (matches browser HAR).
+            ("queryModel.sortName", " ".to_string()),
             ("queryModel.sortOrder", "asc".to_string()),
-            ("time", "0".to_string()),
+            ("time", "1".to_string()),
         ];
 
         let json = self
@@ -671,6 +676,27 @@ fn infer_current_xnm_xqm() -> (String, String) {
     }
 }
 
+/// Return a sanitized term start date (`YYYY-MM-DD`). Accepts `candidate` only when it is within
+/// 45 days of the canonical semester anchor (Monday of Sept 1 for term 1, Mar 1 for term 2),
+/// preventing poisoned portal single-week dates (e.g. `zs=1` on `2026-12-30`) from shifting the grid.
+pub fn sanitize_term_start_date(candidate: Option<&str>, xnm: &str, xqmmc: &str) -> String {
+    let fallback = fallback_term_start_date(xnm, xqmmc);
+    let Some(raw) = candidate.map(str::trim).filter(|s| !s.is_empty()) else {
+        return fallback;
+    };
+    let Ok(cand) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") else {
+        return fallback;
+    };
+    let Ok(anchor) = NaiveDate::parse_from_str(&fallback, "%Y-%m-%d") else {
+        return fallback;
+    };
+    if (cand - anchor).num_days().abs() <= 45 {
+        raw.to_string()
+    } else {
+        fallback
+    }
+}
+
 fn fallback_term_start_date(xnm: &str, xqmmc: &str) -> String {
     if let Ok(year) = xnm.trim().parse::<i32>() {
         let anchor = if xqmmc.trim() == "2" {
@@ -882,11 +908,7 @@ pub fn parse_jwxt_timetable_json(
 
     let term_id = format!("{xnm}-{xqmmc}");
     let label = format!("{xnmc} 学年第 {xqmmc} 学期");
-    let start_date = default_start_date
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| fallback_term_start_date(&xnm, &xqmmc));
+    let start_date = sanitize_term_start_date(default_start_date, &xnm, &xqmmc);
 
     let mut max_week = 18u8;
     let mut courses = Vec::with_capacity(kb_list.len());

@@ -744,6 +744,61 @@ impl CasClient {
         Ok(())
     }
 
+fn build_jwxt_referer(validated_url: &Url, jwxt_base: &str) -> String {
+    let mut has_gnmkdm = false;
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for (k, v) in validated_url.query_pairs() {
+        if k == "doType" {
+            continue;
+        }
+        if k == "gnmkdm" {
+            has_gnmkdm = true;
+        }
+        pairs.push((k.into_owned(), v.into_owned()));
+    }
+    if has_gnmkdm {
+        let mut referer = validated_url.clone();
+        referer.set_query(None);
+        {
+            let mut q = referer.query_pairs_mut();
+            for (k, v) in pairs {
+                q.append_pair(&k, &v);
+            }
+            q.append_pair("layout", "default");
+        }
+        referer.to_string()
+    } else {
+        format!("{jwxt_base}/jwglxt/")
+    }
+}
+
+fn summarize_non_json_body(
+    status: reqwest::StatusCode,
+    content_type: Option<&str>,
+    body: &str,
+) -> String {
+    let ct = content_type.unwrap_or("unknown");
+    let lower = body.to_ascii_lowercase();
+    let title = if let Some(start) = lower.find("<title") {
+        lower[start..]
+            .find('>')
+            .and_then(|gt| {
+                let content_start = start + gt + 1;
+                let end_rel = lower[content_start..].find("</title>")?;
+                let raw = body.get(content_start..content_start + end_rel)?;
+                let cleaned = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+                let truncated: String = cleaned.chars().take(80).collect();
+                (!truncated.is_empty()).then_some(truncated)
+            })
+    } else {
+        None
+    };
+    match title {
+        Some(t) => format!("HTTP {status}, {ct}, title=\"{t}\""),
+        None => format!("HTTP {status}, {ct}"),
+    }
+}
+
     /// Perform an authenticated `application/x-www-form-urlencoded` POST against `jwxt.yulinu.edu.cn`
     /// and parse the JSON response. Automatically re-establishes the JWXT SSO session once on expiry.
     pub async fn jwxt_post_form_json(
@@ -763,12 +818,18 @@ impl CasClient {
                 format!("{jwxt_base}/{}", path_and_query.trim_start_matches('/'))
             };
         let validated_url = validate_campus_url(&full_url, &self.endpoints.allowed_hosts)?;
-        let referer = format!("{jwxt_base}/jwglxt/");
+        let origin = validated_url.origin().ascii_serialization();
+        let referer = Self::build_jwxt_referer(&validated_url, &jwxt_base);
 
         for attempt in 0..=1 {
             let resp = self
                 .http
                 .post(validated_url.clone())
+                .header(
+                    reqwest::header::ACCEPT,
+                    "application/json, text/javascript, */*; q=0.01",
+                )
+                .header(reqwest::header::ORIGIN, &origin)
                 .header(reqwest::header::REFERER, &referer)
                 .header("X-Requested-With", "XMLHttpRequest")
                 .form(form)
@@ -833,7 +894,10 @@ impl CasClient {
                 let val: serde_json::Value =
                     serde_json::from_str(&body_text).map_err(|e| CoreError::ParseChanged {
                         module: "jwxt_api".into(),
-                        detail: format!("响应不是有效 JSON: {e}"),
+                        detail: format!(
+                            "响应不是有效 JSON ({}): {e}",
+                            Self::summarize_non_json_body(status, content_type.as_deref(), &body_text)
+                        ),
                     })?;
                 if val.pointer("/meta/statusCode").and_then(|v| v.as_u64()) == Some(401)
                     || val.get("statusCode").and_then(|v| v.as_u64()) == Some(401)
@@ -1031,7 +1095,10 @@ impl CasClient {
                 let val: serde_json::Value =
                     serde_json::from_str(&body_text).map_err(|e| CoreError::ParseChanged {
                         module: "portal_api".into(),
-                        detail: format!("响应不是有效 JSON: {e}"),
+                        detail: format!(
+                            "响应不是有效 JSON ({}): {e}",
+                            Self::summarize_non_json_body(status, content_type.as_deref(), &body_text)
+                        ),
                     })?;
                 if val.pointer("/meta/statusCode").and_then(|v| v.as_u64()) == Some(401) {
                     needs_reauth = true;
