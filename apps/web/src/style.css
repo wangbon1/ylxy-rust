@@ -80,8 +80,30 @@
   .mobile-dock-offset {
     bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)) + 12px);
   }
+  .mobile-toast-offset {
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)) + 84px);
+  }
   .mobile-main-pad {
     padding-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)) + 104px);
+  }
+  /* Protective scrim behind sticky mobile header & status-bar cutout (no extra blur cost) */
+  .mobile-header-chrome {
+    background: linear-gradient(
+      180deg,
+      rgba(234, 251, 249, 0.96) 0%,
+      rgba(234, 251, 249, 0.92) 64%,
+      rgba(234, 251, 249, 0.48) 88%,
+      rgba(234, 251, 249, 0) 100%
+    );
+  }
+  .dark .mobile-header-chrome {
+    background: linear-gradient(
+      180deg,
+      rgba(7, 20, 30, 0.97) 0%,
+      rgba(7, 20, 30, 0.93) 64%,
+      rgba(7, 20, 30, 0.52) 88%,
+      rgba(7, 20, 30, 0) 100%
+    );
   }
   .no-scrollbar::-webkit-scrollbar {
     display: none;

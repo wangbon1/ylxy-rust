@@ -32,6 +32,21 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   return invoke<T>(cmd, args)
 }
 
+function launchAndroidLightApp(res: OpenLightAppResult): OpenLightAppResult {
+  const bridge = window.YlxyAndroid
+  if (res.launchToken && bridge) {
+    const status =
+      res.launchMode === 'external' && typeof bridge.openExternalByToken === 'function'
+        ? bridge.openExternalByToken(res.launchToken)
+        : bridge.openLightAppByToken(res.launchToken)
+    if (typeof status === 'string' && status.startsWith('error:')) {
+      const detail = status.slice('error:'.length).trim()
+      throw new Error(detail || '无法启动应用页面')
+    }
+  }
+  return res
+}
+
 export const api = {
   getBootstrapState: () => call<BootstrapState>('get_bootstrap_state'),
   syncAll: () => call<SyncReport>('sync_all'),
@@ -58,20 +73,14 @@ export const api = {
       appId,
       notificationId: null,
     })
-    if (res.launchToken && window.YlxyAndroid) {
-      window.YlxyAndroid.openLightAppByToken(res.launchToken)
-    }
-    return res
+    return launchAndroidLightApp(res)
   },
   openRegisteredNotice: async (notificationId: string) => {
     const res = await call<OpenLightAppResult>('open_light_app', {
       appId: null,
       notificationId,
     })
-    if (res.launchToken && window.YlxyAndroid) {
-      window.YlxyAndroid.openLightAppByToken(res.launchToken)
-    }
-    return res
+    return launchAndroidLightApp(res)
   },
   fetchCasChallenge: () => call<CasChallenge>('fetch_cas_challenge'),
   loginCas: (studentId: string, password: string, captcha?: string | null) =>

@@ -31,13 +31,41 @@ interface PlacedCourse {
 }
 
 const ROW_HEIGHT = 56
+const BASE_DAY_MIN_WIDTH = 79
+const CONFLICT_CARD_MIN_WIDTH = 72
+const TIME_RAIL_WIDTH = 46
+
 const selectedWeek = ref(props.timetable.currentWeek || 1)
 const selectedCourse = ref<Course | null>(null)
-const closeModalBtn = ref<HTMLButtonElement | null>(null)
+const modalDialogEl = ref<HTMLElement | null>(null)
 let lastTriggerEl: HTMLElement | null = null
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]',
+].join(',')
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (el.hasAttribute('disabled') || el.getAttribute('aria-hidden') === 'true') return false
+    const tabIndexAttr = el.getAttribute('tabindex')
+    if (tabIndexAttr !== null && Number(tabIndexAttr) < 0) return false
+    if (el.hidden || el.getClientRects().length === 0) return false
+    const style = window.getComputedStyle(el)
+    return style.visibility !== 'hidden' && style.display !== 'none'
+  })
+}
 
 function openCourseDetail(course: Course, event: Event) {
   lastTriggerEl = event.currentTarget as HTMLElement | null
+  selectedCourse.value = course
+}
+
+function switchCourseDetail(course: Course) {
   selectedCourse.value = course
 }
 
@@ -46,19 +74,60 @@ function closeCourseDetail() {
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && selectedCourse.value) {
+  if (!selectedCourse.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
     closeCourseDetail()
+    return
+  }
+  if (event.key !== 'Tab') return
+
+  const dialog = modalDialogEl.value
+  if (!dialog) return
+  const focusables = getFocusableElements(dialog)
+  if (focusables.length === 0) {
+    event.preventDefault()
+    dialog.focus()
+    return
+  }
+
+  const first = focusables[0]
+  const last = focusables[focusables.length - 1]
+  const active = document.activeElement as HTMLElement | null
+  if (!active || !dialog.contains(active) || active === dialog) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+    return
+  }
+  if (event.shiftKey && active === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus()
   }
 }
 
-watch(selectedCourse, async (course) => {
+watch(selectedCourse, async (course, prev) => {
   if (course) {
-    await nextTick()
-    closeModalBtn.value?.focus()
+    if (!prev || prev.id !== course.id) {
+      await nextTick()
+      const dialog = modalDialogEl.value
+      if (dialog) {
+        const focusables = getFocusableElements(dialog)
+        if (focusables.length > 0) {
+          focusables[0].focus()
+        } else {
+          dialog.focus()
+        }
+      }
+    }
   } else if (lastTriggerEl) {
     const el = lastTriggerEl
     lastTriggerEl = null
-    el.focus()
+    if (el.isConnected) {
+      el.focus()
+    }
   }
 })
 
@@ -186,6 +255,45 @@ const conflictCount = computed(() =>
     0,
   ),
 )
+
+/** Per-day peak overlap count so conflicting day lanes expand instead of crushing cards. */
+const maxColsByDay = computed<number[]>(() =>
+  [1, 2, 3, 4, 5, 6, 7].map((d) =>
+    placedByDay.value[d].reduce((max, item) => Math.max(max, item.colCount), 1),
+  ),
+)
+
+const dayMinWidths = computed<number[]>(() =>
+  maxColsByDay.value.map((cols) =>
+    cols > 1 ? Math.max(BASE_DAY_MIN_WIDTH, cols * CONFLICT_CARD_MIN_WIDTH) : BASE_DAY_MIN_WIDTH,
+  ),
+)
+
+const gridMinWidth = computed(() =>
+  Math.max(600, TIME_RAIL_WIDTH + dayMinWidths.value.reduce((sum, w) => sum + w, 0)),
+)
+
+const gridTemplateColumns = computed(() => {
+  const tracks = maxColsByDay.value.map((cols, idx) => {
+    const minW = dayMinWidths.value[idx]
+    const weight = cols > 1 ? Math.min(cols, 3) * 0.95 : 1
+    return `minmax(${minW}px, ${weight.toFixed(2)}fr)`
+  })
+  return `${TIME_RAIL_WIDTH}px ${tracks.join(' ')}`
+})
+
+const conflictingCourses = computed<Course[]>(() => {
+  const cur = selectedCourse.value
+  if (!cur) return []
+  const curEnd = cur.startSection + cur.sectionSpan - 1
+  return activeCourses.value
+    .filter((c) => {
+      if (c.id === cur.id || c.dayOfWeek !== cur.dayOfWeek) return false
+      const cEnd = c.startSection + c.sectionSpan - 1
+      return c.startSection <= curEnd && cEnd >= cur.startSection
+    })
+    .sort((a, b) => a.startSection - b.startSection)
+})
 
 // Miku-harmonized translucent macaron-crystal palette (high AA legibility, NO backdrop-filter)
 const palette = [
@@ -385,11 +493,14 @@ function weekDayDate(dayIndex: number): string {
     <!-- Mobile Scroll Hint -->
     <div class="sm:hidden text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] px-1">左右滑动查看完整一周课表</div>
 
-    <!-- Weekly Timetable Grid (overlap-safe columns per day) -->
+    <!-- Weekly Timetable Grid (overlap-safe adaptive columns per day) -->
     <div class="glass-panel rounded-3xl overflow-x-auto">
-      <div class="min-w-[600px]">
+      <div :style="{ minWidth: `${gridMinWidth}px` }">
         <!-- Day Headers -->
-        <div class="grid grid-cols-[46px_repeat(7,1fr)] border-b border-[#39C5BB]/22 dark:border-[#7AF2E8]/16">
+        <div
+          class="grid border-b border-[#39C5BB]/22 dark:border-[#7AF2E8]/16"
+          :style="{ gridTemplateColumns }"
+        >
           <div class="py-2.5 text-center text-[10px] text-[#3B5B64] dark:text-[#9CC7CC] font-semibold flex items-center justify-center">
             节次
           </div>
@@ -421,7 +532,10 @@ function weekDayDate(dayIndex: number): string {
         </div>
 
         <!-- Body: time rail + 7 relative day columns -->
-        <div class="grid grid-cols-[46px_repeat(7,1fr)]" :style="{ height: `${sections.length * ROW_HEIGHT}px` }">
+        <div
+          class="grid"
+          :style="{ gridTemplateColumns, height: `${sections.length * ROW_HEIGHT}px` }"
+        >
           <!-- Time Rail -->
           <div class="flex flex-col border-r border-[#39C5BB]/18 dark:border-[#7AF2E8]/14">
             <div
@@ -454,8 +568,11 @@ function weekDayDate(dayIndex: number): string {
               v-for="item in placedByDay[d]"
               :key="item.course.id"
               @click="openCourseDetail(item.course, $event)"
-              class="absolute miku-course-card p-1.5 rounded-xl border text-left flex flex-col justify-between overflow-hidden active:scale-[0.98] cursor-pointer z-10"
-              :class="[courseClass(item.course), item.hasConflict ? 'ring-1 ring-[#E12885]/75' : '']"
+              class="absolute miku-course-card rounded-xl border text-left flex flex-col justify-between overflow-hidden active:scale-[0.98] cursor-pointer z-10 min-w-0"
+              :class="[
+                courseClass(item.course),
+                item.hasConflict ? 'px-1.5 py-1 ring-1 ring-[#E12885]/75' : 'p-1.5',
+              ]"
               :style="{
                 top: `${(item.course.startSection - 1) * ROW_HEIGHT + 2}px`,
                 height: `${item.course.sectionSpan * ROW_HEIGHT - 4}px`,
@@ -468,7 +585,10 @@ function weekDayDate(dayIndex: number): string {
                 class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#E12885]"
                 aria-hidden="true"
               />
-              <div class="text-[11px] font-bold leading-snug line-clamp-2 pr-1">
+              <div
+                class="text-[11px] font-bold leading-snug line-clamp-2 [overflow-wrap:anywhere]"
+                :class="item.hasConflict ? 'pr-2.5' : 'pr-1'"
+              >
                 {{ item.course.name }}
               </div>
               <div class="text-[10px] opacity-90 leading-tight truncate">
@@ -487,10 +607,12 @@ function weekDayDate(dayIndex: number): string {
       @click.self="closeCourseDetail"
     >
       <div
+        ref="modalDialogEl"
         role="dialog"
         aria-modal="true"
         aria-labelledby="course-modal-title"
-        class="relative overflow-hidden glass-panel w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-4"
+        tabindex="-1"
+        class="relative overflow-hidden glass-panel w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-4 focus:outline-none"
       >
         <MikuDecor
           variant="stage-corner"
@@ -511,7 +633,6 @@ function weekDayDate(dayIndex: number): string {
             </div>
           </div>
           <button
-            ref="closeModalBtn"
             type="button"
             @click="closeCourseDetail"
             class="glass-tile w-8 h-8 rounded-full text-[#3B5B64] dark:text-[#9CC7CC] flex items-center justify-center cursor-pointer shrink-0"
@@ -537,6 +658,26 @@ function weekDayDate(dayIndex: number): string {
           <div v-if="selectedCourse.note" class="flex justify-between gap-4">
             <span class="text-[#3B5B64] dark:text-[#9CC7CC] shrink-0">备注说明</span>
             <span class="font-medium text-right">{{ selectedCourse.note }}</span>
+          </div>
+        </div>
+
+        <div
+          v-if="conflictingCourses.length > 0"
+          class="relative z-10 pt-3 border-t border-[#E12885]/22 dark:border-[#FF99C8]/20 space-y-2"
+        >
+          <div class="text-[11px] font-semibold text-[#A61458] dark:text-[#FF99C8]">
+            同时段冲突课程（点击切换详情）
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="peer in conflictingCourses"
+              :key="peer.id"
+              type="button"
+              @click="switchCourseDetail(peer)"
+              class="px-2.5 py-1 rounded-full miku-badge-pink text-[11px] font-semibold cursor-pointer hover:brightness-95 transition max-w-full truncate"
+            >
+              {{ peer.name }}
+            </button>
           </div>
         </div>
       </div>

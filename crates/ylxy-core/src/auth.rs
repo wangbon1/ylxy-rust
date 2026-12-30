@@ -7,6 +7,7 @@ use reqwest::redirect::Policy;
 use reqwest::Client;
 use reqwest_cookie_store::{CookieStore, CookieStoreMutex};
 use scraper::{Html, Selector};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use url::Url;
 
@@ -232,6 +233,8 @@ pub fn validate_campus_url(raw_url: &str, allowed_hosts: &[String]) -> CoreResul
     }
 
     // Cleartext HTTP is strictly restricted to verified campus intranet/portal hosts.
+    // Unverified `http://*.yulinu.edu.cn` links fall through to Lane B (external browser, zero cookies).
+    // Authentication hosts (`cas.yulinu.edu.cn`, `idp.yulinu.edu.cn`) remain strictly HTTPS-only.
     if scheme == "http" {
         let cleartext_ok = matches!(
             host.as_str(),
@@ -250,9 +253,81 @@ pub fn validate_campus_url(raw_url: &str, allowed_hosts: &[String]) -> CoreResul
     }
 
     if let Some(port) = url.port() {
-        if !matches!(port, 80 | 443 | 4106 | 5206 | 8080 | 8098) {
+        if !matches!(port, 80 | 443 | 1024..=65535) {
             return Err(CoreError::DisallowedUrl(format!("不允许的端口: {port}")));
         }
+    }
+
+    Ok(url)
+}
+
+fn is_disallowed_external_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+}
+
+fn is_disallowed_external_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_disallowed_external_ipv4(v4);
+    }
+    let seg0 = ip.segments()[0];
+    let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
+    let is_link_local_unicast = (seg0 & 0xffc0) == 0xfe80;
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || is_unique_local
+        || is_link_local_unicast
+}
+
+/// Safe validator for Lane B (external browser launch with ZERO campus cookies).
+/// Allows `http://` and `https://` public hosts without userinfo; rejects loopback, link-local,
+/// and RFC1918 / ULA private addresses.
+pub fn validate_external_http_url(raw_url: &str) -> CoreResult<Url> {
+    let url = Url::parse(raw_url.trim())
+        .map_err(|e| CoreError::DisallowedUrl(format!("无效 URL ({e})")))?;
+
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(CoreError::DisallowedUrl("拒绝包含 userinfo 的 URL".into()));
+    }
+
+    let scheme = url.scheme().to_ascii_lowercase();
+    if scheme != "https" && scheme != "http" {
+        return Err(CoreError::DisallowedUrl(format!("不允许的协议: {scheme}")));
+    }
+
+    match url.host() {
+        Some(url::Host::Domain(domain)) => {
+            let d = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+            if d.is_empty()
+                || d == "localhost"
+                || d.ends_with(".localhost")
+                || d.ends_with(".local")
+            {
+                return Err(CoreError::DisallowedUrl(format!(
+                    "拒绝打开本地或内网地址: {d}"
+                )));
+            }
+        }
+        Some(url::Host::Ipv4(ip)) => {
+            if is_disallowed_external_ipv4(ip) {
+                return Err(CoreError::DisallowedUrl(format!(
+                    "拒绝打开本地或私有 IP 地址: {ip}"
+                )));
+            }
+        }
+        Some(url::Host::Ipv6(ip)) => {
+            if is_disallowed_external_ipv6(ip) {
+                return Err(CoreError::DisallowedUrl(format!(
+                    "拒绝打开本地或私有 IPv6 地址: {ip}"
+                )));
+            }
+        }
+        None => return Err(CoreError::DisallowedUrl("URL 缺少主机名".into())),
     }
 
     Ok(url)
@@ -313,6 +388,12 @@ pub fn is_auth_expired_response(
             || lower.contains("lyuapserver/login")
             || lower.contains("cas/login")
             || body_preview.contains("统一身份认证")
+            || body_preview.contains("登录超时")
+            || body_preview.contains("会话失效")
+            || body_preview.contains("会话已失效")
+            || body_preview.contains("会话已过期")
+            || body_preview.contains("重新登录")
+            || body_preview.contains("无权限访问")
         {
             return true;
         }
@@ -451,6 +532,12 @@ pub struct CasClient {
     db: Database,
     endpoints: EndpointConfig,
     reauth_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Synchronous mutex unifying sync (`persist_cookies`, `clear_cookies`, `import_cookie_header`)
+    /// and async (`persist_cookies_async`) cookie DB writes. NEVER held across `.await`.
+    persist_sync_lock: Arc<std::sync::Mutex<()>>,
+    cookie_epoch: Arc<AtomicU64>,
+    portal_reauth_epoch: Arc<AtomicU64>,
+    jwxt_reauth_epoch: Arc<AtomicU64>,
 }
 
 impl CasClient {
@@ -497,6 +584,10 @@ impl CasClient {
             db,
             endpoints,
             reauth_lock: Arc::new(tokio::sync::Mutex::new(())),
+            persist_sync_lock: Arc::new(std::sync::Mutex::new(())),
+            cookie_epoch: Arc::new(AtomicU64::new(0)),
+            portal_reauth_epoch: Arc::new(AtomicU64::new(0)),
+            jwxt_reauth_epoch: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -562,24 +653,128 @@ impl CasClient {
         Ok(snapshot)
     }
 
+    pub fn cookie_epoch(&self) -> u64 {
+        self.cookie_epoch.load(Ordering::SeqCst)
+    }
+
+    /// Clear all in-memory and persisted cookies under `persist_sync_lock` and bump `cookie_epoch`
+    /// so any stale in-flight `persist_cookies_async()` write is discarded instead of restoring old sessions.
+    pub fn clear_cookies(&self) -> CoreResult<()> {
+        let _persist_guard = self
+            .persist_sync_lock
+            .lock()
+            .map_err(|_| CoreError::Storage("Cookie 持久化锁已损坏".to_string()))?;
+        self.cookie_epoch.fetch_add(1, Ordering::SeqCst);
+        {
+            let mut guard = self
+                .cookie_store
+                .lock()
+                .map_err(|_| CoreError::Storage("CookieStore 锁已损坏".to_string()))?;
+            guard.clear();
+        }
+        self.db.clear_session()?;
+        Ok(())
+    }
+
     /// Snapshot all non-expired cookies (including path, host_only, secure, http_only, same_site) into encrypted SQLite.
+    /// Synchronized under `persist_sync_lock` (never held across `.await`).
     pub fn persist_cookies(&self) -> CoreResult<usize> {
+        let _persist_guard = self
+            .persist_sync_lock
+            .lock()
+            .map_err(|_| CoreError::Storage("Cookie 持久化锁已损坏".to_string()))?;
         let snapshot = self.snapshot_cookies()?;
         let count = snapshot.len();
         self.db.replace_cookies(&snapshot)?;
         Ok(count)
     }
 
-    /// Async wrapper for `persist_cookies` that never holds the cookie mutex across `.await`
-    /// and executes SQLite writes on Tokio's blocking pool.
+    /// Async wrapper sharing `persist_sync_lock` with synchronous paths. Captures `expected_epoch`
+    /// before spawning and drops stale snapshots if a newer login, import, or clear/logout bumped
+    /// `cookie_epoch` in the meantime.
     pub async fn persist_cookies_async(&self) -> CoreResult<usize> {
-        let snapshot = self.snapshot_cookies()?;
-        let count = snapshot.len();
+        let expected_epoch = self.cookie_epoch.load(Ordering::SeqCst);
+        let persist_lock = self.persist_sync_lock.clone();
+        let epoch_ref = self.cookie_epoch.clone();
+        let store_ref = self.cookie_store.clone();
         let db = self.db.clone();
-        tokio::task::spawn_blocking(move || db.replace_cookies(&snapshot))
-            .await
-            .map_err(|e| CoreError::Storage(e.to_string()))??;
-        Ok(count)
+        tokio::task::spawn_blocking(move || -> CoreResult<usize> {
+            let _persist_guard = persist_lock
+                .lock()
+                .map_err(|_| CoreError::Storage("Cookie 持久化锁已损坏".to_string()))?;
+            if epoch_ref.load(Ordering::SeqCst) != expected_epoch {
+                return Ok(0);
+            }
+            let now = Utc::now().timestamp();
+            let snapshot: Vec<PersistedCookie> = {
+                let guard = store_ref
+                    .lock()
+                    .map_err(|_| CoreError::Storage("CookieStore 锁已损坏".to_string()))?;
+                guard
+                    .iter_any()
+                    .filter_map(|c| {
+                        let domain = c.domain.as_cow()?.to_string();
+                        if domain.is_empty() {
+                            return None;
+                        }
+                        let path_str = c.path.as_ref();
+                        let path = if path_str.is_empty() {
+                            "/".to_string()
+                        } else {
+                            path_str.to_string()
+                        };
+                        let expires_at = match c.expires {
+                            cookie_store::CookieExpiration::AtUtc(dt) => {
+                                let ts = dt.unix_timestamp();
+                                if c.is_expired() || ts <= now {
+                                    return None;
+                                }
+                                Some(ts)
+                            }
+                            cookie_store::CookieExpiration::SessionEnd => None,
+                        };
+                        let host_only = !matches!(c.domain, cookie_store::CookieDomain::Suffix(_));
+                        let same_site = match c.same_site() {
+                            Some(s) => format!("{s:?}"),
+                            None => "unspecified".to_string(),
+                        };
+                        Some(PersistedCookie {
+                            domain,
+                            path,
+                            name: c.name().to_string(),
+                            value: c.value().to_string(),
+                            secure: c.secure().unwrap_or(false),
+                            http_only: c.http_only().unwrap_or(false),
+                            host_only,
+                            same_site,
+                            expires_at,
+                        })
+                    })
+                    .collect()
+            };
+            let count = snapshot.len();
+            db.replace_cookies(&snapshot)?;
+            Ok(count)
+        })
+        .await
+        .map_err(|e| CoreError::Storage(e.to_string()))?
+    }
+
+    #[cfg(test)]
+    pub(crate) fn persist_snapshot_if_epoch(
+        &self,
+        expected_epoch: u64,
+        snapshot: &[PersistedCookie],
+    ) -> CoreResult<bool> {
+        let _persist_guard = self
+            .persist_sync_lock
+            .lock()
+            .map_err(|_| CoreError::Storage("Cookie 持久化锁已损坏".to_string()))?;
+        if self.cookie_epoch.load(Ordering::SeqCst) != expected_epoch {
+            return Ok(false);
+        }
+        self.db.replace_cookies(snapshot)?;
+        Ok(true)
     }
 
     /// Import cookies captured by the manual Auth WebView fallback (strictly validates URL first).
@@ -594,6 +789,10 @@ impl CasClient {
         let is_jwxt_subpath = parsed_url.host_str() == Some("jwxt.yulinu.edu.cn")
             && parsed_url.path().starts_with("/jwglxt");
 
+        let _persist_guard = self
+            .persist_sync_lock
+            .lock()
+            .map_err(|_| CoreError::Storage("Cookie 持久化锁已损坏".to_string()))?;
         let mut imported = 0usize;
         {
             let mut guard = self
@@ -624,7 +823,9 @@ impl CasClient {
             }
         }
         if imported > 0 {
-            self.persist_cookies()?;
+            self.cookie_epoch.fetch_add(1, Ordering::SeqCst);
+            let snapshot = self.snapshot_cookies()?;
+            self.db.replace_cookies(&snapshot)?;
         }
         Ok(imported)
     }
@@ -744,45 +945,43 @@ impl CasClient {
         Ok(())
     }
 
-fn build_jwxt_referer(validated_url: &Url, jwxt_base: &str) -> String {
-    let mut has_gnmkdm = false;
-    let mut pairs: Vec<(String, String)> = Vec::new();
-    for (k, v) in validated_url.query_pairs() {
-        if k == "doType" {
-            continue;
-        }
-        if k == "gnmkdm" {
-            has_gnmkdm = true;
-        }
-        pairs.push((k.into_owned(), v.into_owned()));
-    }
-    if has_gnmkdm {
-        let mut referer = validated_url.clone();
-        referer.set_query(None);
-        {
-            let mut q = referer.query_pairs_mut();
-            for (k, v) in pairs {
-                q.append_pair(&k, &v);
+    fn build_jwxt_referer(validated_url: &Url, jwxt_base: &str) -> String {
+        let mut has_gnmkdm = false;
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        for (k, v) in validated_url.query_pairs() {
+            if k == "doType" {
+                continue;
             }
-            q.append_pair("layout", "default");
+            if k == "gnmkdm" {
+                has_gnmkdm = true;
+            }
+            pairs.push((k.into_owned(), v.into_owned()));
         }
-        referer.to_string()
-    } else {
-        format!("{jwxt_base}/jwglxt/")
+        if has_gnmkdm {
+            let mut referer = validated_url.clone();
+            referer.set_query(None);
+            {
+                let mut q = referer.query_pairs_mut();
+                for (k, v) in pairs {
+                    q.append_pair(&k, &v);
+                }
+                q.append_pair("layout", "default");
+            }
+            referer.to_string()
+        } else {
+            format!("{jwxt_base}/jwglxt/")
+        }
     }
-}
 
-fn summarize_non_json_body(
-    status: reqwest::StatusCode,
-    content_type: Option<&str>,
-    body: &str,
-) -> String {
-    let ct = content_type.unwrap_or("unknown");
-    let lower = body.to_ascii_lowercase();
-    let title = if let Some(start) = lower.find("<title") {
-        lower[start..]
-            .find('>')
-            .and_then(|gt| {
+    fn summarize_non_json_body(
+        status: reqwest::StatusCode,
+        content_type: Option<&str>,
+        body: &str,
+    ) -> String {
+        let ct = content_type.unwrap_or("unknown");
+        let lower = body.to_ascii_lowercase();
+        let title = if let Some(start) = lower.find("<title") {
+            lower[start..].find('>').and_then(|gt| {
                 let content_start = start + gt + 1;
                 let end_rel = lower[content_start..].find("</title>")?;
                 let raw = body.get(content_start..content_start + end_rel)?;
@@ -790,14 +989,14 @@ fn summarize_non_json_body(
                 let truncated: String = cleaned.chars().take(80).collect();
                 (!truncated.is_empty()).then_some(truncated)
             })
-    } else {
-        None
-    };
-    match title {
-        Some(t) => format!("HTTP {status}, {ct}, title=\"{t}\""),
-        None => format!("HTTP {status}, {ct}"),
+        } else {
+            None
+        };
+        match title {
+            Some(t) => format!("HTTP {status}, {ct}, title=\"{t}\""),
+            None => format!("HTTP {status}, {ct}"),
+        }
     }
-}
 
     /// Perform an authenticated `application/x-www-form-urlencoded` POST against `jwxt.yulinu.edu.cn`
     /// and parse the JSON response. Automatically re-establishes the JWXT SSO session once on expiry.
@@ -822,6 +1021,7 @@ fn summarize_non_json_body(
         let referer = Self::build_jwxt_referer(&validated_url, &jwxt_base);
 
         for attempt in 0..=1 {
+            let epoch_before = self.jwxt_reauth_epoch.load(Ordering::Acquire);
             let resp = self
                 .http
                 .post(validated_url.clone())
@@ -914,8 +1114,14 @@ fn summarize_non_json_body(
             if needs_reauth {
                 if attempt == 0 {
                     let _guard = self.reauth_lock.lock().await;
+                    if self.jwxt_reauth_epoch.load(Ordering::Acquire) != epoch_before {
+                        continue;
+                    }
                     match self.establish_jwxt_session().await {
-                        Ok(()) => continue,
+                        Ok(()) => {
+                            self.jwxt_reauth_epoch.fetch_add(1, Ordering::Release);
+                            continue;
+                        }
                         Err(CoreError::Tls(_)) => return Err(CoreError::AuthExpired),
                         Err(e) => return Err(e),
                     }
@@ -1021,6 +1227,7 @@ fn summarize_non_json_body(
         .map_err(|e| CoreError::Storage(e.to_string()))??;
 
         for attempt in 0..=1 {
+            let epoch_before = self.portal_reauth_epoch.load(Ordering::Acquire);
             let ts_ms = Utc::now().timestamp_millis();
             let csrf = compute_portal_csrf(ts_ms);
 
@@ -1113,6 +1320,23 @@ fn summarize_non_json_body(
             if needs_reauth {
                 if attempt == 0 {
                     let _guard = self.reauth_lock.lock().await;
+                    if self.portal_reauth_epoch.load(Ordering::Acquire) != epoch_before {
+                        let db_refresh = self.db.clone();
+                        if let Ok(Ok((uid, oid))) = tokio::task::spawn_blocking(move || -> CoreResult<_> {
+                            Ok((
+                                db_refresh.get_meta("portal_user_id")?.unwrap_or_default(),
+                                db_refresh.get_meta("portal_org_id")?.unwrap_or_default(),
+                            ))
+                        })
+                        .await
+                        {
+                            if !uid.is_empty() {
+                                user_id = uid;
+                                org_id = oid;
+                            }
+                        }
+                        continue;
+                    }
                     match self.establish_portal_session().await {
                         Ok(()) => {}
                         Err(CoreError::Tls(_)) => return Err(CoreError::AuthExpired),
@@ -1122,6 +1346,16 @@ fn summarize_non_json_body(
                         Ok(Some(ctx)) => {
                             user_id = ctx.user_id;
                             org_id = ctx.org_id;
+                            let db_save = self.db.clone();
+                            let uid_s = user_id.clone();
+                            let oid_s = org_id.clone();
+                            let _ = tokio::task::spawn_blocking(move || -> CoreResult<()> {
+                                db_save.set_meta("portal_user_id", &uid_s)?;
+                                db_save.set_meta("portal_org_id", &oid_s)?;
+                                Ok(())
+                            })
+                            .await;
+                            self.portal_reauth_epoch.fetch_add(1, Ordering::Release);
                             continue;
                         }
                         Ok(None) | Err(CoreError::Tls(_)) => return Err(CoreError::AuthExpired),

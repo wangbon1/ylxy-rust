@@ -1,8 +1,11 @@
 package com.ylxy.rust
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
@@ -101,13 +104,74 @@ class MainActivity : TauriActivity() {
         fun getSafeInsetsJson(): String = """{"top":$safeTopDp,"bottom":$safeBottomDp}"""
 
         @JavascriptInterface
-        fun openLightAppByToken(launchToken: String) {
-            if (launchToken.isBlank() || launchToken.length > 64) return
-            runOnUiThread {
+        fun openLightAppByToken(launchToken: String): String {
+            if (launchToken.isBlank() || launchToken.length > 64) {
+                return "error:启动令牌无效"
+            }
+            if (isFinishing || isDestroyed) {
+                return "error:当前页面已关闭"
+            }
+            return try {
                 val intent = Intent(this@MainActivity, LightAppActivity::class.java).apply {
                     putExtra(LightAppActivity.EXTRA_LAUNCH_TOKEN, launchToken)
                 }
                 startActivity(intent)
+                "ok"
+            } catch (_: Exception) {
+                "error:无法启动应用页面"
+            }
+        }
+
+        @JavascriptInterface
+        fun openExternalByToken(launchToken: String): String {
+            if (launchToken.isBlank() || launchToken.length > 64) {
+                return "error:启动令牌无效"
+            }
+            if (isFinishing || isDestroyed) {
+                return "error:当前页面已关闭"
+            }
+            val payloadStr = try {
+                LightAppActivity.nativeConsumeLightAppLaunch(launchToken)
+            } catch (_: Exception) {
+                return "error:启动令牌校验失败"
+            }
+            if (payloadStr.isBlank()) {
+                return "error:启动令牌无效或已过期"
+            }
+            val payload = try {
+                JSONObject(payloadStr)
+            } catch (_: Exception) {
+                return "error:启动参数解析失败"
+            }
+            val launchMode = payload.optString("launchMode", "").lowercase().trim()
+            if (launchMode != "external") {
+                return "error:启动模式不匹配"
+            }
+            val targetUrl = payload.optString("url", "")
+            val uri = try { Uri.parse(targetUrl) } catch (_: Exception) {
+                return "error:目标外部地址无效"
+            }
+            if (!LightAppActivity.isValidExternalHttpUri(uri)) {
+                return "error:目标外部地址不符合安全规范"
+            }
+            return try {
+                val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+                startActivity(intent)
+                "ok"
+            } catch (_: ActivityNotFoundException) {
+                "error:未找到可用的系统浏览器"
+            } catch (_: Exception) {
+                "error:无法打开外部浏览器"
+            }
+        }
+
+        @JavascriptInterface
+        fun clearWebViewCookies() {
+            runOnUiThread {
+                val cm = CookieManager.getInstance()
+                cm.removeAllCookies {
+                    cm.flush()
+                }
             }
         }
 

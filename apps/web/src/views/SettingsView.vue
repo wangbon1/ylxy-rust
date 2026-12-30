@@ -52,8 +52,17 @@ async function loadChallenge() {
 
 async function switchMode(mode: ProviderMode) {
   try {
+    const prevMode = props.auth.mode
     const auth = await api.setProviderMode(mode)
+    if (prevMode !== mode) {
+      window.YlxyAndroid?.clearWebViewCookies?.()
+    }
+    studentId.value = auth.studentId ?? ''
+    password.value = ''
+    captcha.value = ''
     emit('authUpdated', auth)
+    api.refreshWidget()
+    emit('reload')
     emit('toast', mode === 'mock' ? '已切换至离线演示模式' : '已切换至校园实网模式')
     if (mode === 'ylu_web' && !isAndroid) {
       await loadChallenge()
@@ -95,6 +104,7 @@ function openWebAuth() {
 
 async function handleLogout() {
   const auth = await api.logout()
+  window.YlxyAndroid?.clearWebViewCookies?.()
   challenge.value = null
   emit('authUpdated', auth)
   emit('toast', '已清除本地会话 Cookie')

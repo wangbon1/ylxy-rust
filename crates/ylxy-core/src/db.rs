@@ -1,12 +1,12 @@
 use aes_gcm::{
-    aead::{Aead, KeyInit},
+    aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Utc;
 use rand::RngCore;
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -16,10 +16,18 @@ use crate::models::{
     NotificationItem, PersistedCookie, ProviderMode, Score, Term, TodoItem, WidgetCourseItem,
     WidgetTimetableSnapshot,
 };
+use crate::providers::mock::{
+    MOCK_COURSE_IDS, MOCK_DISPLAY_NAME, MOCK_EXAM_IDS, MOCK_LIGHT_APP_IDS, MOCK_NOTIFICATION_IDS,
+    MOCK_SCORE_IDS, MOCK_STUDENT_ID, MOCK_TERM_IDS, MOCK_TODO_IDS,
+};
 
 const MIGRATION_001: &str = include_str!("../migrations/001_init.sql");
 const MIGRATION_002: &str = include_str!("../migrations/002_v2_security_sync.sql");
-pub const SCHEMA_VERSION: i32 = 2;
+const MIGRATION_003: &str = include_str!("../migrations/003_cookie_aad.sql");
+pub const SCHEMA_VERSION: i32 = 3;
+const COOKIE_AAD_VERSION_LEGACY: i32 = 0;
+const COOKIE_AAD_VERSION_V1: i32 = 1;
+const COOKIE_AAD_VERSION_V2: i32 = 2;
 
 /// Thread-safe SQLite repository with OS-backed external master key (`AndroidKeyStore` / `DPAPI`).
 #[derive(Clone)]
@@ -181,22 +189,36 @@ impl Database {
         let conn = self.lock()?;
         conn.execute("DELETE FROM session_cookies", [])?;
         conn.execute(
-            "DELETE FROM meta WHERE key IN ('student_id', 'display_name', 'logged_in')",
+            "DELETE FROM meta WHERE key IN ('student_id', 'display_name', 'logged_in', 'portal_user_id', 'portal_org_id')",
             [],
         )?;
         Ok(())
     }
 
-    // ---------------- AES-256-GCM Cookie Storage (Full Attributes) ----------------
+    // ---------------- AES-256-GCM Cookie Storage (Full Attributes + Per-Row AAD) ----------------
 
     pub fn encrypt_secret(&self, plaintext: &str) -> CoreResult<String> {
+        self.encrypt_secret_with_aad(plaintext, &[])
+    }
+
+    pub fn decrypt_secret(&self, encoded: &str) -> CoreResult<String> {
+        self.decrypt_secret_with_aad(encoded, &[])
+    }
+
+    pub fn encrypt_secret_with_aad(&self, plaintext: &str, aad: &[u8]) -> CoreResult<String> {
         let cipher = Aes256Gcm::new_from_slice(&self.master_key)
             .map_err(|e| CoreError::Crypto(e.to_string()))?;
         let mut nonce_bytes = [0u8; 12];
         rand::thread_rng().fill_bytes(&mut nonce_bytes);
         let nonce = Nonce::from_slice(&nonce_bytes);
         let ct = cipher
-            .encrypt(nonce, plaintext.as_bytes())
+            .encrypt(
+                nonce,
+                Payload {
+                    msg: plaintext.as_bytes(),
+                    aad,
+                },
+            )
             .map_err(|e| CoreError::Crypto(e.to_string()))?;
         let mut combined = Vec::with_capacity(12 + ct.len());
         combined.extend_from_slice(&nonce_bytes);
@@ -204,7 +226,7 @@ impl Database {
         Ok(B64.encode(combined))
     }
 
-    pub fn decrypt_secret(&self, encoded: &str) -> CoreResult<String> {
+    pub fn decrypt_secret_with_aad(&self, encoded: &str, aad: &[u8]) -> CoreResult<String> {
         let combined = B64
             .decode(encoded)
             .map_err(|e| CoreError::Crypto(format!("Base64 解码失败: {e}")))?;
@@ -215,7 +237,7 @@ impl Database {
         let cipher = Aes256Gcm::new_from_slice(&self.master_key)
             .map_err(|e| CoreError::Crypto(e.to_string()))?;
         let pt = cipher
-            .decrypt(Nonce::from_slice(nonce_bytes), ct)
+            .decrypt(Nonce::from_slice(nonce_bytes), Payload { msg: ct, aad })
             .map_err(|e| CoreError::Crypto(format!("AES-GCM 解密失败: {e}")))?;
         String::from_utf8(pt).map_err(|e| CoreError::Crypto(e.to_string()))
     }
@@ -232,22 +254,34 @@ impl Database {
                     continue;
                 }
             }
-            let ct = self.encrypt_secret(&c.value)?;
+            let (domain, path, name) = normalize_cookie_identity(&c.domain, &c.path, &c.name);
+            let aad = cookie_aad_v2(
+                &domain,
+                &path,
+                &name,
+                c.secure,
+                c.http_only,
+                c.host_only,
+                &c.same_site,
+                c.expires_at,
+            );
+            let ct = self.encrypt_secret_with_aad(&c.value, &aad)?;
             tx.execute(
                 "INSERT INTO session_cookies
-                 (domain, path, name, ciphertext, secure, http_only, host_only, same_site, expires_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 (domain, path, name, ciphertext, secure, http_only, host_only, same_site, expires_at, updated_at, aad_version)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
-                    c.domain.to_lowercase(),
-                    if c.path.is_empty() { "/" } else { &c.path },
-                    c.name,
+                    domain,
+                    path,
+                    name,
                     ct,
                     c.secure as i32,
                     c.http_only as i32,
                     c.host_only as i32,
                     c.same_site,
                     c.expires_at,
-                    now
+                    now,
+                    COOKIE_AAD_VERSION_V2
                 ],
             )?;
         }
@@ -257,12 +291,23 @@ impl Database {
 
     pub fn upsert_cookie_record(&self, c: &PersistedCookie) -> CoreResult<()> {
         let now = Utc::now().timestamp();
-        let ct = self.encrypt_secret(&c.value)?;
+        let (domain, path, name) = normalize_cookie_identity(&c.domain, &c.path, &c.name);
+        let aad = cookie_aad_v2(
+            &domain,
+            &path,
+            &name,
+            c.secure,
+            c.http_only,
+            c.host_only,
+            &c.same_site,
+            c.expires_at,
+        );
+        let ct = self.encrypt_secret_with_aad(&c.value, &aad)?;
         let conn = self.lock()?;
         conn.execute(
             "INSERT INTO session_cookies
-             (domain, path, name, ciphertext, secure, http_only, host_only, same_site, expires_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             (domain, path, name, ciphertext, secure, http_only, host_only, same_site, expires_at, updated_at, aad_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(domain, path, name) DO UPDATE SET
                ciphertext = excluded.ciphertext,
                secure = excluded.secure,
@@ -270,53 +315,147 @@ impl Database {
                host_only = excluded.host_only,
                same_site = excluded.same_site,
                expires_at = excluded.expires_at,
-               updated_at = excluded.updated_at",
+               updated_at = excluded.updated_at,
+               aad_version = excluded.aad_version",
             params![
-                c.domain.to_lowercase(),
-                if c.path.is_empty() { "/" } else { &c.path },
-                c.name,
+                domain,
+                path,
+                name,
                 ct,
                 c.secure as i32,
                 c.http_only as i32,
                 c.host_only as i32,
                 c.same_site,
                 c.expires_at,
-                now
+                now,
+                COOKIE_AAD_VERSION_V2
             ],
         )?;
         Ok(())
     }
 
     pub fn list_cookies(&self) -> CoreResult<Vec<PersistedCookie>> {
-        let conn = self.lock()?;
-        let mut stmt = conn.prepare(
-            "SELECT domain, path, name, ciphertext, secure, http_only, host_only, same_site, expires_at
-             FROM session_cookies ORDER BY domain, path, name",
-        )?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, i32>(4)? != 0,
-                    r.get::<_, i32>(5)? != 0,
-                    r.get::<_, i32>(6)? != 0,
-                    r.get::<_, String>(7)?,
-                    r.get::<_, Option<i64>>(8)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut conn = self.lock()?;
+        let rows = {
+            let mut stmt = conn.prepare(
+                "SELECT domain, path, name, ciphertext, secure, http_only, host_only, same_site, expires_at, aad_version
+                 FROM session_cookies ORDER BY domain, path, name",
+            )?;
+            let collected = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i32>(4)? != 0,
+                        r.get::<_, i32>(5)? != 0,
+                        r.get::<_, i32>(6)? != 0,
+                        r.get::<_, String>(7)?,
+                        r.get::<_, Option<i64>>(8)?,
+                        r.get::<_, i32>(9)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            collected
+        };
         let now = Utc::now().timestamp();
         let mut out = Vec::new();
-        for (domain, path, name, ct, secure, http_only, host_only, same_site, expires_at) in rows {
+        let mut upgrades: Vec<(i32, PersistedCookie)> = Vec::new();
+        for (domain, path, name, ct, secure, http_only, host_only, same_site, expires_at, aad_version) in rows {
             if let Some(exp) = expires_at {
                 if exp <= now {
                     continue;
                 }
             }
-            if let Ok(value) = self.decrypt_secret(&ct) {
+            let decrypted = match aad_version {
+                COOKIE_AAD_VERSION_V2 => {
+                    // Strict verification binding ALL security attributes; NEVER fall back to v1/v0.
+                    let aad = cookie_aad_v2(
+                        &domain,
+                        &path,
+                        &name,
+                        secure,
+                        http_only,
+                        host_only,
+                        &same_site,
+                        expires_at,
+                    );
+                    match self.decrypt_secret_with_aad(&ct, &aad) {
+                        Ok(v) => Some(v),
+                        Err(_) => {
+                            tracing::warn!(
+                                domain = %domain,
+                                path = %path,
+                                name = %name,
+                                "Rejected cookie row failing AES-GCM v2 AAD verification"
+                            );
+                            None
+                        }
+                    }
+                }
+                COOKIE_AAD_VERSION_V1 => {
+                    let aad = cookie_aad_v1(&domain, &path, &name);
+                    match self.decrypt_secret_with_aad(&ct, &aad) {
+                        Ok(v) => {
+                            upgrades.push((
+                                COOKIE_AAD_VERSION_V1,
+                                PersistedCookie {
+                                    domain: domain.clone(),
+                                    path: path.clone(),
+                                    name: name.clone(),
+                                    value: v.clone(),
+                                    secure,
+                                    http_only,
+                                    host_only,
+                                    same_site: same_site.clone(),
+                                    expires_at,
+                                },
+                            ));
+                            Some(v)
+                        }
+                        Err(_) => {
+                            tracing::warn!(
+                                domain = %domain,
+                                path = %path,
+                                name = %name,
+                                "Rejected legacy v1 cookie row failing AAD verification"
+                            );
+                            None
+                        }
+                    }
+                }
+                COOKIE_AAD_VERSION_LEGACY => {
+                    match self.decrypt_secret_with_aad(&ct, &[]) {
+                        Ok(v) => {
+                            upgrades.push((
+                                COOKIE_AAD_VERSION_LEGACY,
+                                PersistedCookie {
+                                    domain: domain.clone(),
+                                    path: path.clone(),
+                                    name: name.clone(),
+                                    value: v.clone(),
+                                    secure,
+                                    http_only,
+                                    host_only,
+                                    same_site: same_site.clone(),
+                                    expires_at,
+                                },
+                            ));
+                            Some(v)
+                        }
+                        Err(_) => None,
+                    }
+                }
+                _ => {
+                    tracing::warn!(
+                        aad_version,
+                        "Rejected cookie row with unsupported aad_version"
+                    );
+                    None
+                }
+            };
+            if let Some(value) = decrypted {
                 out.push(PersistedCookie {
                     domain,
                     path,
@@ -329,6 +468,38 @@ impl Database {
                     expires_at,
                 });
             }
+        }
+        if !upgrades.is_empty() {
+            let tx = conn.transaction()?;
+            for (prev_ver, c) in upgrades {
+                // Bind v2 AAD to the exact stored PK columns and all security attributes.
+                let aad = cookie_aad_v2(
+                    &c.domain,
+                    &c.path,
+                    &c.name,
+                    c.secure,
+                    c.http_only,
+                    c.host_only,
+                    &c.same_site,
+                    c.expires_at,
+                );
+                let re_ct = self.encrypt_secret_with_aad(&c.value, &aad)?;
+                tx.execute(
+                    "UPDATE session_cookies
+                     SET ciphertext = ?1, aad_version = ?2, updated_at = ?3
+                     WHERE domain = ?4 AND path = ?5 AND name = ?6 AND aad_version = ?7",
+                    params![
+                        re_ct,
+                        COOKIE_AAD_VERSION_V2,
+                        now,
+                        c.domain,
+                        c.path,
+                        c.name,
+                        prev_ver
+                    ],
+                )?;
+            }
+            tx.commit()?;
         }
         Ok(out)
     }
@@ -456,44 +627,90 @@ impl Database {
             }
         }
 
-        // Scores UPSERT preserving `is_new` (only when supported / provided)
+        // Scores (in `ylu_web` mode, replace stale rows authoritatively while preserving `is_new`
+        // on surviving IDs and ignoring leftover mock rows when deciding baseline vs new scores).
+        let is_ylu_mode = cache_mode == Some("ylu_web");
         let mut new_scores_count = 0usize;
         if let Some(scores) = scores {
-            let existing_score_ids: HashSet<String> = {
-                let mut stmt = tx.prepare("SELECT id FROM scores")?;
-                let ids = stmt
-                    .query_map([], |r| r.get::<_, String>(0))?
-                    .collect::<Result<HashSet<_>, _>>()?;
-                ids
-            };
-            let had_existing_scores = !existing_score_ids.is_empty();
-
-            for s in scores {
-                let is_new_insert = if had_existing_scores {
-                    !existing_score_ids.contains(&s.id)
-                } else {
-                    s.is_new
+            if is_ylu_mode {
+                let existing_scores: HashMap<String, bool> = {
+                    let mut stmt = tx.prepare("SELECT id, is_new FROM scores")?;
+                    let rows = stmt
+                        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)? != 0)))?
+                        .collect::<Result<HashMap<_, _>, _>>()?;
+                    rows
                 };
-                if is_new_insert && had_existing_scores {
-                    new_scores_count += 1;
+                let had_existing_real_scores = existing_scores
+                    .keys()
+                    .any(|id| !MOCK_SCORE_IDS.contains(&id.as_str()));
+                let mut seen_new_score_ids: HashSet<&str> = HashSet::new();
+                tx.execute("DELETE FROM scores", [])?;
+                for s in scores {
+                    let is_new_val = if let Some(&prev) = existing_scores.get(&s.id) {
+                        prev
+                    } else if had_existing_real_scores {
+                        if seen_new_score_ids.insert(s.id.as_str()) {
+                            new_scores_count += 1;
+                        }
+                        true
+                    } else {
+                        s.is_new
+                    };
+                    tx.execute(
+                        "INSERT INTO scores (id, term_id, course_code, course_name, credit, score_raw, score_num, gpa_point, course_type, is_new)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                         ON CONFLICT(id) DO UPDATE SET
+                           term_id = excluded.term_id,
+                           course_code = excluded.course_code,
+                           course_name = excluded.course_name,
+                           credit = excluded.credit,
+                           score_raw = excluded.score_raw,
+                           score_num = excluded.score_num,
+                           gpa_point = excluded.gpa_point,
+                           course_type = excluded.course_type",
+                        params![
+                            s.id, s.term_id, s.course_code, s.course_name, s.credit,
+                            s.score_raw, s.score_num, s.gpa_point, s.course_type, is_new_val as i32
+                        ],
+                    )?;
                 }
-                tx.execute(
-                    "INSERT INTO scores (id, term_id, course_code, course_name, credit, score_raw, score_num, gpa_point, course_type, is_new)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-                     ON CONFLICT(id) DO UPDATE SET
-                       term_id = excluded.term_id,
-                       course_code = excluded.course_code,
-                       course_name = excluded.course_name,
-                       credit = excluded.credit,
-                       score_raw = excluded.score_raw,
-                       score_num = excluded.score_num,
-                       gpa_point = excluded.gpa_point,
-                       course_type = excluded.course_type",
-                    params![
-                        s.id, s.term_id, s.course_code, s.course_name, s.credit,
-                        s.score_raw, s.score_num, s.gpa_point, s.course_type, is_new_insert as i32
-                    ],
-                )?;
+            } else {
+                let existing_score_ids: HashSet<String> = {
+                    let mut stmt = tx.prepare("SELECT id FROM scores")?;
+                    let ids = stmt
+                        .query_map([], |r| r.get::<_, String>(0))?
+                        .collect::<Result<HashSet<_>, _>>()?;
+                    ids
+                };
+                let had_existing_scores = !existing_score_ids.is_empty();
+
+                for s in scores {
+                    let is_new_insert = if had_existing_scores {
+                        !existing_score_ids.contains(&s.id)
+                    } else {
+                        s.is_new
+                    };
+                    if is_new_insert && had_existing_scores {
+                        new_scores_count += 1;
+                    }
+                    tx.execute(
+                        "INSERT INTO scores (id, term_id, course_code, course_name, credit, score_raw, score_num, gpa_point, course_type, is_new)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                         ON CONFLICT(id) DO UPDATE SET
+                           term_id = excluded.term_id,
+                           course_code = excluded.course_code,
+                           course_name = excluded.course_name,
+                           credit = excluded.credit,
+                           score_raw = excluded.score_raw,
+                           score_num = excluded.score_num,
+                           gpa_point = excluded.gpa_point,
+                           course_type = excluded.course_type",
+                        params![
+                            s.id, s.term_id, s.course_code, s.course_name, s.credit,
+                            s.score_raw, s.score_num, s.gpa_point, s.course_type, is_new_insert as i32
+                        ],
+                    )?;
+                }
             }
         }
 
@@ -512,65 +729,151 @@ impl Database {
             }
         }
 
-        // Notifications UPSERT (preserving local `is_read`)
+        // Notifications (replace stale rows in `ylu_web` mode while preserving local `is_read`)
         if let Some(notifications) = notifications {
-            for n in notifications {
-                tx.execute(
-                    "INSERT INTO notifications (id, source, category, title, summary, url, published_at, is_read)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                     ON CONFLICT(id) DO UPDATE SET
-                       source = excluded.source,
-                       category = excluded.category,
-                       title = excluded.title,
-                       summary = excluded.summary,
-                       url = excluded.url,
-                       published_at = excluded.published_at",
-                    params![
-                        n.id, n.source, n.category, n.title, n.summary, n.url,
-                        n.published_at, n.is_read as i32
-                    ],
-                )?;
+            if is_ylu_mode {
+                let existing_read: HashMap<String, bool> = {
+                    let mut stmt = tx.prepare("SELECT id, is_read FROM notifications")?;
+                    let rows = stmt
+                        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)? != 0)))?
+                        .collect::<Result<HashMap<_, _>, _>>()?;
+                    rows
+                };
+                tx.execute("DELETE FROM notifications", [])?;
+                for n in notifications {
+                    let is_read = existing_read.get(&n.id).copied().unwrap_or(n.is_read);
+                    tx.execute(
+                        "INSERT INTO notifications (id, source, category, title, summary, url, published_at, is_read)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                         ON CONFLICT(id) DO UPDATE SET
+                           source = excluded.source,
+                           category = excluded.category,
+                           title = excluded.title,
+                           summary = excluded.summary,
+                           url = excluded.url,
+                           published_at = excluded.published_at",
+                        params![
+                            n.id, n.source, n.category, n.title, n.summary, n.url,
+                            n.published_at, is_read as i32
+                        ],
+                    )?;
+                }
+            } else {
+                for n in notifications {
+                    tx.execute(
+                        "INSERT INTO notifications (id, source, category, title, summary, url, published_at, is_read)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                         ON CONFLICT(id) DO UPDATE SET
+                           source = excluded.source,
+                           category = excluded.category,
+                           title = excluded.title,
+                           summary = excluded.summary,
+                           url = excluded.url,
+                           published_at = excluded.published_at",
+                        params![
+                            n.id, n.source, n.category, n.title, n.summary, n.url,
+                            n.published_at, n.is_read as i32
+                        ],
+                    )?;
+                }
             }
         }
 
-        // Todos UPSERT (preserving local `completed`)
+        // Todos (replace stale rows in `ylu_web` mode while preserving local `completed`)
         if let Some(todos) = todos {
-            for t in todos {
-                tx.execute(
-                    "INSERT INTO todos (id, source, title, category, completed, due_at, target_url)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                     ON CONFLICT(id) DO UPDATE SET
-                       source = excluded.source,
-                       title = excluded.title,
-                       category = excluded.category,
-                       due_at = excluded.due_at,
-                       target_url = excluded.target_url",
-                    params![
-                        t.id, t.source, t.title, t.category, t.completed as i32,
-                        t.due_at, t.target_url
-                    ],
-                )?;
+            if is_ylu_mode {
+                let existing_done: HashMap<String, bool> = {
+                    let mut stmt = tx.prepare("SELECT id, completed FROM todos")?;
+                    let rows = stmt
+                        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)? != 0)))?
+                        .collect::<Result<HashMap<_, _>, _>>()?;
+                    rows
+                };
+                tx.execute("DELETE FROM todos", [])?;
+                for t in todos {
+                    let completed = existing_done.get(&t.id).copied().unwrap_or(t.completed);
+                    tx.execute(
+                        "INSERT INTO todos (id, source, title, category, completed, due_at, target_url)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                         ON CONFLICT(id) DO UPDATE SET
+                           source = excluded.source,
+                           title = excluded.title,
+                           category = excluded.category,
+                           due_at = excluded.due_at,
+                           target_url = excluded.target_url",
+                        params![
+                            t.id, t.source, t.title, t.category, completed as i32,
+                            t.due_at, t.target_url
+                        ],
+                    )?;
+                }
+            } else {
+                for t in todos {
+                    tx.execute(
+                        "INSERT INTO todos (id, source, title, category, completed, due_at, target_url)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                         ON CONFLICT(id) DO UPDATE SET
+                           source = excluded.source,
+                           title = excluded.title,
+                           category = excluded.category,
+                           due_at = excluded.due_at,
+                           target_url = excluded.target_url",
+                        params![
+                            t.id, t.source, t.title, t.category, t.completed as i32,
+                            t.due_at, t.target_url
+                        ],
+                    )?;
+                }
             }
         }
 
-        // LightApps UPSERT (preserving local `pinned`)
+        // LightApps (replace stale rows in `ylu_web` mode while preserving local `pinned`)
         if let Some(light_apps) = light_apps {
-            for a in light_apps {
-                tx.execute(
-                    "INSERT INTO light_apps (id, title, category, url, icon_key, description, pinned, sort_order)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                     ON CONFLICT(id) DO UPDATE SET
-                       title = excluded.title,
-                       category = excluded.category,
-                       url = excluded.url,
-                       icon_key = excluded.icon_key,
-                       description = excluded.description,
-                       sort_order = excluded.sort_order",
-                    params![
-                        a.id, a.title, a.category, a.url, a.icon_key,
-                        a.description, a.pinned as i32, a.sort_order
-                    ],
-                )?;
+            if is_ylu_mode {
+                let existing_pinned: HashMap<String, bool> = {
+                    let mut stmt = tx.prepare("SELECT id, pinned FROM light_apps")?;
+                    let rows = stmt
+                        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)? != 0)))?
+                        .collect::<Result<HashMap<_, _>, _>>()?;
+                    rows
+                };
+                tx.execute("DELETE FROM light_apps", [])?;
+                for a in light_apps {
+                    let pinned = existing_pinned.get(&a.id).copied().unwrap_or(a.pinned);
+                    tx.execute(
+                        "INSERT INTO light_apps (id, title, category, url, icon_key, description, pinned, sort_order)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                         ON CONFLICT(id) DO UPDATE SET
+                           title = excluded.title,
+                           category = excluded.category,
+                           url = excluded.url,
+                           icon_key = excluded.icon_key,
+                           description = excluded.description,
+                           sort_order = excluded.sort_order",
+                        params![
+                            a.id, a.title, a.category, a.url, a.icon_key,
+                            a.description, pinned as i32, a.sort_order
+                        ],
+                    )?;
+                }
+            } else {
+                for a in light_apps {
+                    tx.execute(
+                        "INSERT INTO light_apps (id, title, category, url, icon_key, description, pinned, sort_order)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                         ON CONFLICT(id) DO UPDATE SET
+                           title = excluded.title,
+                           category = excluded.category,
+                           url = excluded.url,
+                           icon_key = excluded.icon_key,
+                           description = excluded.description,
+                           sort_order = excluded.sort_order",
+                        params![
+                            a.id, a.title, a.category, a.url, a.icon_key,
+                            a.description, a.pinned as i32, a.sort_order
+                        ],
+                    )?;
+                }
             }
         }
 
@@ -597,11 +900,14 @@ impl Database {
                 params![synced_at.to_string(), synced_at],
             )?;
             if let Some(mode_str) = cache_mode {
-                tx.execute(
-                    "INSERT INTO meta (key, value, updated_at) VALUES ('cache_mode', ?1, ?2)
-                     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                    params![mode_str, synced_at],
-                )?;
+                let allow_cache_mode_write = mode_str != "ylu_web" || !has_any_mock_rows(&tx)?;
+                if allow_cache_mode_write {
+                    tx.execute(
+                        "INSERT INTO meta (key, value, updated_at) VALUES ('cache_mode', ?1, ?2)
+                         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                        params![mode_str, synced_at],
+                    )?;
+                }
             }
         }
 
@@ -1004,6 +1310,85 @@ impl Database {
         Ok(now)
     }
 
+    /// Idempotently delete exact `MockProvider` seed rows across all 6 modules (and mock profile
+    /// if no real `portal_user_id` is stored). Safe to run on existing devices upgraded to `ylu_web`.
+    pub fn purge_mock_rows(&self) -> CoreResult<usize> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let mut deleted = 0usize;
+        deleted += delete_by_ids(&tx, "courses", "id", MOCK_COURSE_IDS)?;
+        deleted += delete_by_ids(&tx, "scores", "id", MOCK_SCORE_IDS)?;
+        deleted += delete_by_ids(&tx, "exams", "id", MOCK_EXAM_IDS)?;
+        deleted += delete_by_ids(&tx, "notifications", "id", MOCK_NOTIFICATION_IDS)?;
+        deleted += delete_by_ids(&tx, "todos", "id", MOCK_TODO_IDS)?;
+        deleted += delete_by_ids(&tx, "light_apps", "id", MOCK_LIGHT_APP_IDS)?;
+
+        for tid in MOCK_TERM_IDS {
+            let has_real_course: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM courses WHERE term_id = ?1",
+                params![tid],
+                |r| r.get(0),
+            )?;
+            if has_real_course == 0 {
+                deleted += tx.execute("DELETE FROM terms WHERE term_id = ?1", params![tid])?;
+            }
+        }
+
+        let student_id: Option<String> = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'student_id'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let display_name: Option<String> = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'display_name'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let portal_user_id: Option<String> = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'portal_user_id'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let cookie_count: i64 =
+            tx.query_row("SELECT COUNT(*) FROM session_cookies", [], |r| r.get(0))?;
+
+        let is_mock_profile = student_id.as_deref() == Some(MOCK_STUDENT_ID)
+            || display_name.as_deref() == Some(MOCK_DISPLAY_NAME);
+        if is_mock_profile && portal_user_id.as_deref().unwrap_or("").trim().is_empty() {
+            tx.execute(
+                "DELETE FROM meta WHERE key IN ('student_id', 'display_name')",
+                [],
+            )?;
+            if cookie_count == 0 {
+                tx.execute("DELETE FROM meta WHERE key = 'logged_in'", [])?;
+            }
+            deleted += 1;
+        }
+
+        let cache_mode: Option<String> = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'cache_mode'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if cache_mode.as_deref() == Some("mock") {
+            tx.execute(
+                "DELETE FROM meta WHERE key IN ('cache_mode', 'section_times_json')",
+                [],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(deleted)
+    }
+
     pub fn clear_cache(&self) -> CoreResult<()> {
         let conn = self.lock()?;
         conn.execute_batch(
@@ -1021,6 +1406,79 @@ impl Database {
     }
 }
 
+fn delete_by_ids(
+    tx: &rusqlite::Transaction<'_>,
+    table: &str,
+    col: &str,
+    ids: &[&str],
+) -> CoreResult<usize> {
+    let mut total = 0usize;
+    let sql = format!("DELETE FROM {table} WHERE {col} = ?1");
+    for id in ids {
+        total += tx.execute(&sql, params![id])?;
+    }
+    Ok(total)
+}
+
+fn count_matching_ids(
+    tx: &rusqlite::Transaction<'_>,
+    table: &str,
+    col: &str,
+    ids: &[&str],
+) -> CoreResult<i64> {
+    let mut total = 0i64;
+    let sql = format!("SELECT COUNT(*) FROM {table} WHERE {col} = ?1");
+    for id in ids {
+        let c: i64 = tx.query_row(&sql, params![id], |r| r.get(0))?;
+        total += c;
+    }
+    Ok(total)
+}
+
+fn has_any_mock_rows(tx: &rusqlite::Transaction<'_>) -> CoreResult<bool> {
+    Ok(count_matching_ids(tx, "courses", "id", MOCK_COURSE_IDS)? > 0
+        || count_matching_ids(tx, "scores", "id", MOCK_SCORE_IDS)? > 0
+        || count_matching_ids(tx, "exams", "id", MOCK_EXAM_IDS)? > 0
+        || count_matching_ids(tx, "notifications", "id", MOCK_NOTIFICATION_IDS)? > 0
+        || count_matching_ids(tx, "todos", "id", MOCK_TODO_IDS)? > 0
+        || count_matching_ids(tx, "light_apps", "id", MOCK_LIGHT_APP_IDS)? > 0)
+}
+
+fn normalize_cookie_identity(domain: &str, path: &str, name: &str) -> (String, String, String) {
+    let norm_domain = domain.to_lowercase();
+    let norm_path = if path.is_empty() {
+        "/".to_string()
+    } else {
+        path.to_string()
+    };
+    (norm_domain, norm_path, name.to_string())
+}
+
+fn cookie_aad_v1(domain: &str, path: &str, name: &str) -> Vec<u8> {
+    format!("ylxy-cookie-aad-v1\0{domain}\0{path}\0{name}").into_bytes()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cookie_aad_v2(
+    domain: &str,
+    path: &str,
+    name: &str,
+    secure: bool,
+    http_only: bool,
+    host_only: bool,
+    same_site: &str,
+    expires_at: Option<i64>,
+) -> Vec<u8> {
+    let exp = expires_at
+        .map(|ts| ts.to_string())
+        .unwrap_or_else(|| "none".to_string());
+    format!(
+        "ylxy-cookie-aad-v2\0{domain}\0{path}\0{name}\0{}\0{}\0{}\0{same_site}\0{exp}",
+        secure as i32, http_only as i32, host_only as i32
+    )
+    .into_bytes()
+}
+
 /// Versioned schema migration runner backed by SQLite `PRAGMA user_version`.
 fn run_migrations(conn: &mut Connection) -> CoreResult<()> {
     let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -1033,6 +1491,9 @@ fn run_migrations(conn: &mut Connection) -> CoreResult<()> {
     }
     if version < 2 {
         tx.execute_batch(MIGRATION_002)?;
+    }
+    if version < 3 {
+        tx.execute_batch(MIGRATION_003)?;
     }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;

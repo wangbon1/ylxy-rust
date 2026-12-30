@@ -5,6 +5,45 @@ use crate::models::{Course, Exam, LightApp, NotificationItem, Score, Term, TodoI
 use crate::providers::{CampusProvider, ModuleFetch};
 use crate::schedule::bitmap_from_range;
 
+/// Canonical mock seed identifiers used for mode isolation and upgrade self-healing.
+pub const MOCK_STUDENT_ID: &str = "2023041018";
+pub const MOCK_DISPLAY_NAME: &str = "榆苑体验账号";
+pub const MOCK_TERM_IDS: &[&str] = &["2026-2027-1", "2025-2026-2"];
+pub const MOCK_COURSE_IDS: &[&str] = &[
+    "c-os-mon",
+    "c-net-mon",
+    "c-rust-tue",
+    "c-db-tue",
+    "c-eng-wed",
+    "c-oslab-wed",
+    "c-netlab-wed",
+    "c-ai-thu",
+    "c-se-thu",
+    "c-pe-fri",
+    "c-db-fri",
+];
+pub const MOCK_SCORE_IDS: &[&str] = &[
+    "s-2627-1",
+    "s-2627-2",
+    "s-2526-1",
+    "s-2526-2",
+    "s-2526-3",
+    "s-2526-4",
+    "s-2526-5",
+    "s-2526-6",
+];
+pub const MOCK_EXAM_IDS: &[&str] = &["e-os", "e-net", "e-db", "e-ai"];
+pub const MOCK_NOTIFICATION_IDS: &[&str] = &["n-1", "n-2", "n-3", "n-4", "n-5"];
+pub const MOCK_TODO_IDS: &[&str] = &["t-1", "t-2", "t-3", "t-4"];
+pub const MOCK_LIGHT_APP_IDS: &[&str] = &[
+    "app-portal",
+    "app-jw",
+    "app-cas",
+    "app-campus",
+    "app-home",
+    "app-ly",
+];
+
 /// Realistic offline demo provider tailored for Yulin University (`榆林学院` / `榆林大学`).
 pub struct MockProvider;
 

@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use chrono::{Datelike, Duration, Local, NaiveDate, Utc};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use crate::auth::CasClient;
 use crate::error::{CoreError, CoreResult};
@@ -20,11 +20,25 @@ const CARD_APPS: &str = "8c1614edd4714f22a23d465df7d17846";
 /// and ZFSoft timetable/scores/exams endpoints on `http://jwxt.yulinu.edu.cn`.
 pub struct YluWebProvider {
     client: Arc<CasClient>,
+    /// Fresh `(xnm, xqm)` calibrated during `fetch_timetable()` so `fetch_exams()` in the same
+    /// `sync_all()` cycle sees the live term even before `apply_partial_sync_tx` writes SQLite.
+    resolved_term: RwLock<Option<(String, String)>>,
 }
 
 impl YluWebProvider {
     pub fn new(client: Arc<CasClient>) -> Self {
-        Self { client }
+        Self {
+            client,
+            resolved_term: RwLock::new(None),
+        }
+    }
+
+    fn set_resolved_term(&self, xnm: &str, xqm: &str) {
+        if !xnm.trim().is_empty() && !xqm.trim().is_empty() {
+            if let Ok(mut guard) = self.resolved_term.write() {
+                *guard = Some((xnm.trim().to_string(), xqm.trim().to_string()));
+            }
+        }
     }
 
     fn ts() -> i64 {
@@ -127,6 +141,14 @@ impl CampusProvider for YluWebProvider {
 
         let jwxt_err_to_report: Option<CoreError> = match jwxt_result {
             Ok((terms, courses)) if !courses.is_empty() => {
+                if let Some((tx, tq)) = terms
+                    .first()
+                    .and_then(|t| map_term_id_to_xnm_xqm(&t.term_id))
+                {
+                    self.set_resolved_term(&tx, &tq);
+                } else {
+                    self.set_resolved_term(&xnm, &used_xqm);
+                }
                 // Best-effort fetch of real bell schedule times; silently ignore failures.
                 let bell_form = vec![
                     ("xnm", xnm.clone()),
@@ -181,6 +203,13 @@ impl CampusProvider for YluWebProvider {
                 parse_portal_schedule_json(&json)?
             }
         };
+        if let Some((tx, tq)) = fb
+            .0
+            .first()
+            .and_then(|t| map_term_id_to_xnm_xqm(&t.term_id))
+        {
+            self.set_resolved_term(&tx, &tq);
+        }
         Ok(ModuleFetch::Degraded {
             data: fb,
             reason: format!("{reason}，已降级为门户单周课表（缺少整学期数据）"),
@@ -188,6 +217,7 @@ impl CampusProvider for YluWebProvider {
     }
 
     async fn fetch_scores(&self) -> CoreResult<ModuleFetch<Vec<Score>>> {
+        let nd = Utc::now().timestamp_millis().to_string();
         let form = vec![
             ("xnm", String::new()),
             ("xqm", String::new()),
@@ -196,11 +226,14 @@ impl CampusProvider for YluWebProvider {
             ("kcbj", String::new()),
             ("pkey", String::new()),
             ("zd_fzdm", "N305005-xs".to_string()),
+            ("_search", "false".to_string()),
+            ("nd", nd),
             ("queryModel.showCount", "5000".to_string()),
             ("queryModel.currentPage", "1".to_string()),
-            ("queryModel.sortName", String::new()),
+            // Space encodes to `queryModel.sortName=+` in application/x-www-form-urlencoded (matches jqGrid HAR).
+            ("queryModel.sortName", " ".to_string()),
             ("queryModel.sortOrder", "asc".to_string()),
-            ("time", "0".to_string()),
+            ("time", "1".to_string()),
         ];
 
         let json = self
@@ -214,26 +247,35 @@ impl CampusProvider for YluWebProvider {
     }
 
     async fn fetch_exams(&self) -> CoreResult<ModuleFetch<Vec<Exam>>> {
-        let db = self.client.db().clone();
-        let (xnm, xqm) = tokio::task::spawn_blocking(move || -> CoreResult<(String, String)> {
-            if db.get_meta("cache_mode")?.as_deref() == Some("ylu_web") {
-                let terms = db.list_terms()?;
-                let current = terms
-                    .iter()
-                    .find(|t| t.is_current)
-                    .or_else(|| terms.first());
-                if let Some(term) = current {
-                    if let Some((xn, mapped_xqm)) = map_term_id_to_xnm_xqm(&term.term_id) {
-                        if !mapped_xqm.is_empty() {
-                            return Ok((xn, mapped_xqm));
+        let in_memory_term = self
+            .resolved_term
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone());
+        let (xnm, xqm) = if let Some(pair) = in_memory_term {
+            pair
+        } else {
+            let db = self.client.db().clone();
+            tokio::task::spawn_blocking(move || -> CoreResult<(String, String)> {
+                if db.get_meta("cache_mode")?.as_deref() == Some("ylu_web") {
+                    let terms = db.list_terms()?;
+                    let current = terms
+                        .iter()
+                        .find(|t| t.is_current)
+                        .or_else(|| terms.first());
+                    if let Some(term) = current {
+                        if let Some((xn, mapped_xqm)) = map_term_id_to_xnm_xqm(&term.term_id) {
+                            if !mapped_xqm.is_empty() {
+                                return Ok((xn, mapped_xqm));
+                            }
                         }
                     }
                 }
-            }
-            Ok(infer_current_xnm_xqm())
-        })
-        .await
-        .map_err(|e| CoreError::Storage(e.to_string()))??;
+                Ok(infer_current_xnm_xqm())
+            })
+            .await
+            .map_err(|e| CoreError::Storage(e.to_string()))??
+        };
 
         let nd = Utc::now().timestamp_millis().to_string();
         let form = vec![
@@ -288,7 +330,11 @@ impl CampusProvider for YluWebProvider {
             Self::ts()
         );
         let json = self.client.portal_get_json(&path).await?;
-        parse_portal_apps_json(&json)
+        let portal_base = self
+            .client
+            .endpoints()
+            .resolve_url(self.client.endpoints().portal_base.trim_end_matches('/'));
+        parse_portal_apps_json(&json, &portal_base)
     }
 }
 
@@ -570,8 +616,42 @@ pub fn parse_portal_todos_json(val: &Value) -> CoreResult<Vec<TodoItem>> {
     Ok(items)
 }
 
+/// Normalize a portal `appLink` URL against `portal_base`, resolving relative paths (`/path`,
+/// `//host/...`) and rejecting empty, `#`, or non-HTTP(S) schemes such as `javascript:`.
+fn normalize_portal_app_url(raw: &str, portal_base: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "#" {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("javascript:")
+        || lower.starts_with("vbscript:")
+        || lower.starts_with("data:")
+    {
+        return None;
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        let parsed = url::Url::parse(trimmed).ok()?;
+        return Some(parsed.to_string());
+    }
+    if trimmed.starts_with("//") || trimmed.starts_with('/') || !trimmed.contains(':') {
+        let base_str = if portal_base.ends_with('/') {
+            portal_base.to_string()
+        } else {
+            format!("{portal_base}/")
+        };
+        let base = url::Url::parse(&base_str).ok()?;
+        let resolved = base.join(trimmed).ok()?;
+        let scheme = resolved.scheme().to_ascii_lowercase();
+        if scheme == "http" || scheme == "https" {
+            return Some(resolved.to_string());
+        }
+    }
+    None
+}
+
 /// Parse `/api/uppcard/serviceTypeShow/selectAppByCardId` JSON response.
-pub fn parse_portal_apps_json(val: &Value) -> CoreResult<Vec<LightApp>> {
+pub fn parse_portal_apps_json(val: &Value, portal_base: &str) -> CoreResult<Vec<LightApp>> {
     if !val
         .pointer("/meta/success")
         .and_then(|v| v.as_bool())
@@ -590,14 +670,15 @@ pub fn parse_portal_apps_json(val: &Value) -> CoreResult<Vec<LightApp>> {
             detail: "selectAppByCardId 缺少 data.appList".into(),
         })?;
 
-    let apps = list
+    let apps: Vec<LightApp> = list
         .iter()
         .enumerate()
         .filter_map(|(idx, a)| {
             let id = a.get("appId")?.as_str()?.to_string();
             let title = a.get("appName")?.as_str()?.trim().to_string();
-            let url = a.get("appLink")?.as_str()?.trim().to_string();
-            if title.is_empty() || url.is_empty() {
+            let raw_url = a.get("appLink")?.as_str()?;
+            let url = normalize_portal_app_url(raw_url, portal_base)?;
+            if title.is_empty() {
                 return None;
             }
             let category = a
@@ -643,6 +724,12 @@ pub fn parse_portal_apps_json(val: &Value) -> CoreResult<Vec<LightApp>> {
             })
         })
         .collect();
+    if !list.is_empty() && apps.is_empty() {
+        return Err(CoreError::ParseChanged {
+            module: "light_apps".into(),
+            detail: "selectAppByCardId 返回非空 appList 但未能解析出任何有效轻应用".into(),
+        });
+    }
     Ok(apps)
 }
 
@@ -853,8 +940,14 @@ pub fn parse_jwxt_scores_json(val: &Value) -> CoreResult<Vec<Score>> {
         };
 
         let credit = value_to_f64(item.get("xf")).unwrap_or(0.0);
-        let score_raw = value_to_trimmed_string(item.get("cj"));
-        let score_num = value_to_f64(item.get("bfzcj")).or_else(|| value_to_f64(item.get("cj")));
+        let score_raw = ["cj", "bfzcj", "cj2"]
+            .into_iter()
+            .map(|k| value_to_trimmed_string(item.get(k)))
+            .find(|s| !s.is_empty())
+            .unwrap_or_default();
+        let score_num = value_to_f64(item.get("bfzcj"))
+            .or_else(|| value_to_f64(item.get("cj")))
+            .or_else(|| value_to_f64(item.get("cj2")));
         let gpa_point = value_to_f64(item.get("jd"));
         let course_type_raw = value_to_trimmed_string(item.get("kcxzmc"));
         let course_type = if course_type_raw.is_empty() {

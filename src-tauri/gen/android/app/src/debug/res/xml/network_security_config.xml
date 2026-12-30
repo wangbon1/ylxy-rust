@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Debug-only overlay: mirrors the 6 verified campus cleartext hosts and adds localhost/127.0.0.1 -->
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">newportal.yulinu.edu.cn</domain>
+        <domain includeSubdomains="false">jwxt.yulinu.edu.cn</domain>
+        <domain includeSubdomains="false">ywtb.yulinu.edu.cn</domain>
+        <domain includeSubdomains="false">yjsgl.yulinu.edu.cn</domain>
+        <domain includeSubdomains="false">59.75.98.24</domain>
+        <domain includeSubdomains="false">59.75.98.3</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+    <!-- Authentication hosts remain strictly HTTPS-only -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">cas.yulinu.edu.cn</domain>
+        <domain includeSubdomains="true">idp.yulinu.edu.cn</domain>
+    </domain-config>
+</network-security-config>

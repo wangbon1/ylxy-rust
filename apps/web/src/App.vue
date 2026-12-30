@@ -27,16 +27,32 @@ const state = ref<BootstrapState | null>(null)
 const loading = ref(true)
 const syncing = ref(false)
 const toastMsg = ref('')
+const toastKind = ref<'info' | 'error'>('info')
 const errorBanner = ref('')
 const darkMode = ref(false)
 
 let toastTimer: number | undefined
-function showToast(msg: string) {
+function showToast(msg: string, kind: 'info' | 'error' = 'info') {
   toastMsg.value = msg
+  toastKind.value = kind
   window.clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => {
     toastMsg.value = ''
-  }, 2600)
+  }, kind === 'error' ? 4200 : 2800)
+}
+
+function dismissToast() {
+  window.clearTimeout(toastTimer)
+  toastMsg.value = ''
+}
+
+function formatErrorMessage(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const m = (err as { message?: unknown }).message
+    if (typeof m === 'string' && m.trim()) return m
+  }
+  return String(err)
 }
 
 function showError(msg: string) {
@@ -129,18 +145,30 @@ async function handleSync(silent = false) {
 }
 
 async function handleOpenApp(appId: string) {
+  const app = state.value?.lightApps.find((a) => a.id === appId)
+  const fallbackName = app?.title || '该服务'
   try {
-    await api.openRegisteredApp(appId)
+    const res = await api.openRegisteredApp(appId)
+    if (res.launchMode === 'external') {
+      const label = res.title || fallbackName
+      showToast(`已在系统浏览器打开「${label}」（不携带校内 Cookie）`, 'info')
+    }
   } catch (err) {
-    showError((err as Error).message)
+    showToast(`打开「${fallbackName}」失败：${formatErrorMessage(err)}`, 'error')
   }
 }
 
 async function handleOpenNotice(notificationId: string) {
+  const notice = state.value?.notifications.find((n) => n.id === notificationId)
+  const fallbackName = notice?.title || '该通知链接'
   try {
-    await api.openRegisteredNotice(notificationId)
+    const res = await api.openRegisteredNotice(notificationId)
+    if (res.launchMode === 'external') {
+      const label = res.title || fallbackName
+      showToast(`已在系统浏览器打开「${label}」（不携带校内 Cookie）`, 'info')
+    }
   } catch (err) {
-    showError((err as Error).message)
+    showToast(`打开通知链接失败：${formatErrorMessage(err)}`, 'error')
   }
 }
 
@@ -298,7 +326,7 @@ onMounted(() => {
     <!-- Main Area -->
     <div class="relative z-10 flex-1 flex flex-col min-w-0">
       <!-- Mobile Frosted Topbar -->
-      <header class="md:hidden safe-top sticky top-0 z-30 px-3">
+      <header class="md:hidden mobile-header-chrome safe-top sticky top-0 z-30 px-3 pb-1.5">
         <div class="pt-2">
           <div class="glass-chrome rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
             <div class="flex items-center gap-2.5 min-w-0">
@@ -387,6 +415,9 @@ onMounted(() => {
             :initial-gpa="state.gpa"
             :exams="state.exams"
             :module-statuses="state.moduleStatuses"
+            :auth-mode="state.auth.mode"
+            :syncing="syncing"
+            @sync="handleSync(false)"
             @toast="showToast"
             @scores-updated="(items) => (state!.scores = items)"
           />
@@ -401,8 +432,13 @@ onMounted(() => {
           <LightAppsView
             v-else-if="activeTab === 'apps'"
             :apps="state.lightApps"
+            :auth-mode="state.auth.mode"
+            :syncing="syncing"
+            :module-statuses="state.moduleStatuses"
             @update-apps="(apps) => (state!.lightApps = apps)"
             @open-app="handleOpenApp"
+            @sync="handleSync(false)"
+            @toast="showToast"
           />
           <SettingsView
             v-else-if="activeTab === 'settings'"
@@ -449,14 +485,29 @@ onMounted(() => {
     </nav>
 
     <!-- Frosted Toast -->
-    <div
+    <button
       v-if="toastMsg"
-      role="status"
+      type="button"
+      :role="toastKind === 'error' ? 'alert' : 'status'"
       aria-live="polite"
-      class="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#096263]/95 dark:bg-[#7AF2E8]/94 text-white dark:text-[#07141E] border border-white/40 backdrop-blur-md text-xs font-semibold shadow-lg whitespace-nowrap flex items-center gap-2"
+      @click="dismissToast"
+      class="fixed mobile-toast-offset md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] sm:max-w-md px-4 py-2.5 rounded-2xl border backdrop-blur-md text-xs font-semibold leading-snug shadow-lg flex items-center gap-2 text-left cursor-pointer transition"
+      :class="
+        toastKind === 'error'
+          ? 'bg-[#9D174D]/96 dark:bg-[#FFB3D6]/96 text-white dark:text-[#3A0C20] border-[#FF99C8]/55'
+          : 'bg-[#096263]/95 dark:bg-[#7AF2E8]/94 text-white dark:text-[#07141E] border-white/40'
+      "
+      aria-label="关闭提示"
     >
-      <span class="w-1.5 h-1.5 rounded-full bg-[#FF66B2] dark:bg-[#BE185D]" />
-      <span>{{ toastMsg }}</span>
-    </div>
+      <span
+        class="w-2 h-2 rounded-full shrink-0"
+        :class="
+          toastKind === 'error'
+            ? 'bg-[#FFD6E8] dark:bg-[#9D174D]'
+            : 'bg-[#FF66B2] dark:bg-[#BE185D]'
+        "
+      />
+      <span class="[overflow-wrap:anywhere]">{{ toastMsg }}</span>
+    </button>
   </div>
 </template>

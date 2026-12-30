@@ -11,7 +11,7 @@ pub mod sync;
 pub use db::Database;
 pub use error::{ApiError, CoreError, CoreResult};
 pub use models::*;
-pub use sync::AppService;
+pub use sync::{AppService, LaunchTarget};
 
 #[cfg(test)]
 mod tests {
@@ -48,7 +48,11 @@ mod tests {
         let hosts = EndpointConfig::default().allowed_hosts;
         assert!(validate_campus_url("https://cas.yulinu.edu.cn/lyuapServer/login", &hosts).is_ok());
         assert!(validate_campus_url("http://newportal.yulinu.edu.cn:4106/", &hosts).is_ok());
-        assert!(validate_campus_url("http://jwc.yulinu.edu.cn/", &hosts).is_err()); // must be https
+        assert!(validate_campus_url("http://jwxt.yulinu.edu.cn/", &hosts).is_ok());
+        assert!(validate_campus_url("http://jwc.yulinu.edu.cn/", &hosts).is_err()); // unverified HTTP host must be HTTPS in Lane A
+        assert!(validate_campus_url("https://jwc.yulinu.edu.cn/", &hosts).is_ok());
+        assert!(validate_campus_url("http://cas.yulinu.edu.cn/lyuapServer/login", &hosts).is_err()); // CAS must be https
+        assert!(validate_campus_url("http://idp.yulinu.edu.cn/", &hosts).is_err()); // IDP must be https
         assert!(validate_campus_url("https://evil.com/?next=cas.yulinu.edu.cn", &hosts).is_err());
         assert!(validate_campus_url("javascript:alert(1)", &hosts).is_err());
         assert!(validate_campus_url("https://user@cas.yulinu.edu.cn/", &hosts).is_err());
@@ -372,7 +376,7 @@ mod tests {
                 }]
             }
         });
-        let apps = parse_portal_apps_json(&apps_json).unwrap();
+        let apps = parse_portal_apps_json(&apps_json, "http://newportal.yulinu.edu.cn:4106").unwrap();
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].title, "教务系统");
     }
@@ -709,9 +713,12 @@ mod tests {
 
         // apps strict check
         assert!(matches!(
-            parse_portal_apps_json(&serde_json::json!({
-                "meta": { "success": false }, "data": { "appList": [] }
-            })),
+            parse_portal_apps_json(
+                &serde_json::json!({
+                    "meta": { "success": false }, "data": { "appList": [] }
+                }),
+                "http://newportal.yulinu.edu.cn:4106"
+            ),
             Err(CoreError::ParseChanged { module, .. }) if module == "light_apps"
         ));
     }
@@ -1322,9 +1329,11 @@ mod tests {
         )
         .unwrap();
 
-        // Cached score must be preserved while new notification is saved
+        // Cached score must be preserved while notifications replace stale rows with latest snapshot
         assert_eq!(db.list_scores(None).unwrap(), vec![score]);
-        assert_eq!(db.list_notifications().unwrap().len(), 2);
+        let notifs = db.list_notifications().unwrap();
+        assert_eq!(notifs.len(), 1);
+        assert_eq!(notifs[0].id, "n-new");
 
         let states = db.list_module_sync_states().unwrap();
         let sc = states.iter().find(|s| s.module == "scores").unwrap();
@@ -1786,5 +1795,1023 @@ mod tests {
         }
 
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn test_set_provider_mode_mock_to_ylu_clears_all_tables_and_profile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("ylxy.db"), [3u8; 32], "test", false).unwrap();
+        let snap = tmp.path().join("widget_timetable.json");
+        let svc = AppService::new(db.clone(), snap.clone());
+
+        let rep = svc.sync_all().await.unwrap();
+        assert!(rep.courses_count > 0);
+        assert!(snap.exists());
+        assert!(!db.list_scores(None).unwrap().is_empty());
+        assert!(!db.list_exams().unwrap().is_empty());
+        assert!(!db.list_notifications().unwrap().is_empty());
+        assert!(!db.list_todos().unwrap().is_empty());
+        assert!(!db.list_light_apps().unwrap().is_empty());
+        assert_eq!(db.get_meta("student_id").unwrap().as_deref(), Some("2023041018"));
+
+        let auth = svc.set_provider_mode(ProviderMode::YluWeb).unwrap();
+        assert_eq!(auth.mode, ProviderMode::YluWeb);
+        assert!(!auth.logged_in);
+        assert!(auth.student_id.is_none());
+        assert!(auth.display_name.is_none());
+        assert!(db.list_terms().unwrap().is_empty());
+        assert!(db.list_courses(None).unwrap().is_empty());
+        assert!(db.list_scores(None).unwrap().is_empty());
+        assert!(db.list_exams().unwrap().is_empty());
+        assert!(db.list_notifications().unwrap().is_empty());
+        assert!(db.list_todos().unwrap().is_empty());
+        assert!(db.list_light_apps().unwrap().is_empty());
+        assert!(db.list_module_sync_states().unwrap().is_empty());
+        assert!(db.get_meta("cache_mode").unwrap().is_none());
+        assert!(!snap.exists());
+    }
+
+    #[tokio::test]
+    async fn test_upgrade_purge_removes_mock_rows_preserving_real_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("ylxy.db"), [4u8; 32], "test", false).unwrap();
+        let snap = tmp.path().join("widget_timetable.json");
+
+        // Simulate legacy install: synced mock data, then mode flipped directly to ylu_web
+        {
+            let svc_mock = AppService::new(db.clone(), snap.clone());
+            svc_mock.sync_all().await.unwrap();
+        }
+        db.set_provider_mode(ProviderMode::YluWeb).unwrap();
+
+        // Mix real JWXT/portal rows alongside leftover mock rows
+        let real_score = Score {
+            id: "jwxt-score-2026-1-CS999-01".into(),
+            term_id: "2026-2027-1".into(),
+            course_code: "CS999".into(),
+            course_name: "编译原理".into(),
+            credit: 3.0,
+            score_raw: "90".into(),
+            score_num: Some(90.0),
+            gpa_point: Some(4.0),
+            course_type: "必修".into(),
+            is_new: false,
+        };
+        let real_app = LightApp {
+            id: "uuid-real-app".into(),
+            title: "办事大厅".into(),
+            category: "常用".into(),
+            url: "http://ehall.yulinu.edu.cn/".into(),
+            icon_key: "wrench".into(),
+            description: String::new(),
+            pinned: true,
+            sort_order: 1,
+        };
+        db.apply_partial_sync_tx(
+            None,
+            Some(std::slice::from_ref(&real_score)),
+            None,
+            None,
+            None,
+            Some(std::slice::from_ref(&real_app)),
+            &[("scores", "ok", ""), ("light_apps", "ok", "")],
+            None,
+            500,
+        )
+        .unwrap();
+
+        // Initializing AppService in ylu_web mode self-heals mock rows without touching real rows
+        let svc = AppService::new(db.clone(), snap.clone());
+        let boot = svc.bootstrap_state().unwrap();
+        assert_eq!(boot.scores.len(), 1);
+        assert_eq!(boot.scores[0].id, "jwxt-score-2026-1-CS999-01");
+        assert_eq!(boot.light_apps.len(), 1);
+        assert_eq!(boot.light_apps[0].id, "uuid-real-app");
+        assert!(boot.timetable.courses.is_empty());
+        assert!(boot.exams.is_empty());
+        assert!(boot.notifications.is_empty());
+        assert!(boot.todos.is_empty());
+        assert!(boot.auth.student_id.is_none());
+        assert!(!snap.exists());
+    }
+
+    #[test]
+    fn test_ylu_web_apply_partial_sync_prunes_stale_rows_and_preserves_flags() {
+        let db = Database::open_in_memory().unwrap();
+
+        // Seed leftover mock score row to confirm it does NOT trigger `is_new=1` on real baseline
+        // and does NOT let `cache_mode` flip to ylu_web while mock rows remain in another table.
+        let mock_score = Score {
+            id: "s-2627-1".into(),
+            term_id: "2026-2027-1".into(),
+            course_code: "CS301".into(),
+            course_name: "系统编程与 Rust 实践".into(),
+            credit: 3.0,
+            score_raw: "94".into(),
+            score_num: Some(94.0),
+            gpa_point: Some(4.0),
+            course_type: "专业选修".into(),
+            is_new: true,
+        };
+        let mock_exam = Exam {
+            id: "e-os".into(),
+            term_id: "2026-2027-1".into(),
+            course_name: "操作系统原理".into(),
+            exam_date: "2027-01-04".into(),
+            start_time: "09:00".into(),
+            end_time: "11:00".into(),
+            location: "逸夫楼 302".into(),
+            seat_no: "23".into(),
+            note: String::new(),
+        };
+        db.apply_partial_sync_tx(
+            None,
+            Some(&[mock_score]),
+            Some(&[mock_exam]),
+            None,
+            None,
+            None,
+            &[("scores", "ok", ""), ("exams", "ok", "")],
+            Some("mock"),
+            10,
+        )
+        .unwrap();
+
+        // First real sync in ylu_web mode (exams fails -> mock exam still sits in table)
+        let s1 = Score {
+            id: "jwxt-score-2026-1-CS101-01".into(),
+            term_id: "2026-2027-1".into(),
+            course_code: "CS101".into(),
+            course_name: "数据结构".into(),
+            credit: 4.0,
+            score_raw: "90".into(),
+            score_num: Some(90.0),
+            gpa_point: Some(4.0),
+            course_type: "必修".into(),
+            is_new: false,
+        };
+        let n1 = NotificationItem {
+            id: "boda-1".into(),
+            source: "门户".into(),
+            category: "公告".into(),
+            title: "通知一".into(),
+            summary: String::new(),
+            url: "https://jwc.yulinu.edu.cn/1".into(),
+            published_at: "2026-12-20".into(),
+            is_read: false,
+        };
+        let t1 = TodoItem {
+            id: "todo-1".into(),
+            source: "门户".into(),
+            title: "待办一".into(),
+            category: "待办".into(),
+            completed: false,
+            due_at: None,
+            target_url: "http://newportal.yulinu.edu.cn:4106/".into(),
+        };
+        let a1 = LightApp {
+            id: "app-1".into(),
+            title: "教务".into(),
+            category: "学习".into(),
+            url: "http://jwxt.yulinu.edu.cn/".into(),
+            icon_key: "book".into(),
+            description: String::new(),
+            pinned: false,
+            sort_order: 1,
+        };
+
+        let new_cnt = db
+            .apply_partial_sync_tx(
+                None,
+                Some(std::slice::from_ref(&s1)),
+                None,
+                Some(std::slice::from_ref(&n1)),
+                Some(std::slice::from_ref(&t1)),
+                Some(std::slice::from_ref(&a1)),
+                &[
+                    ("scores", "ok", ""),
+                    ("exams", "error", "timeout"),
+                    ("notifications", "ok", ""),
+                    ("todos", "ok", ""),
+                    ("light_apps", "ok", ""),
+                ],
+                Some("ylu_web"),
+                100,
+            )
+            .unwrap();
+        assert_eq!(new_cnt, 0);
+        assert_eq!(db.list_scores(None).unwrap().len(), 1);
+        assert!(!db.list_scores(None).unwrap()[0].is_new);
+        // Must NOT flip cache_mode to ylu_web while mock exam row `e-os` still exists
+        assert_ne!(db.get_meta("cache_mode").unwrap().as_deref(), Some("ylu_web"));
+
+        // User mutates local flags
+        db.mark_notification_read("boda-1", true).unwrap();
+        db.toggle_todo("todo-1", true).unwrap();
+        db.toggle_light_app_pin("app-1", true).unwrap();
+
+        // Second sync: exams succeeds (clearing mock exam), plus new score/notice/todo/app replace stale ones
+        let s2 = Score {
+            id: "jwxt-score-2026-1-CS102-01".into(),
+            course_code: "CS102".into(),
+            course_name: "算法".into(),
+            ..s1.clone()
+        };
+        let n2 = NotificationItem {
+            id: "boda-2".into(),
+            title: "通知二".into(),
+            ..n1.clone()
+        };
+        let t2 = TodoItem {
+            id: "todo-2".into(),
+            title: "待办二".into(),
+            ..t1.clone()
+        };
+        let a2 = LightApp {
+            id: "app-2".into(),
+            title: "图书".into(),
+            ..a1.clone()
+        };
+
+        let new_cnt2 = db
+            .apply_partial_sync_tx(
+                None,
+                Some(&[s1.clone(), s2.clone()]),
+                Some(&[]),
+                Some(&[n1.clone(), n2.clone()]),
+                Some(&[t1.clone(), t2.clone()]),
+                Some(&[a1.clone(), a2.clone()]),
+                &[
+                    ("scores", "ok", ""),
+                    ("exams", "ok", ""),
+                    ("notifications", "ok", ""),
+                    ("todos", "ok", ""),
+                    ("light_apps", "ok", ""),
+                ],
+                Some("ylu_web"),
+                200,
+            )
+            .unwrap();
+        assert_eq!(new_cnt2, 1);
+        assert_eq!(db.get_meta("cache_mode").unwrap().as_deref(), Some("ylu_web"));
+        let scores = db.list_scores(None).unwrap();
+        assert!(!scores.iter().find(|r| r.id == s1.id).unwrap().is_new);
+        assert!(scores.iter().find(|r| r.id == s2.id).unwrap().is_new);
+        assert!(db.list_notifications().unwrap().iter().find(|r| r.id == "boda-1").unwrap().is_read);
+        assert!(db.list_todos().unwrap().iter().find(|r| r.id == "todo-1").unwrap().completed);
+        assert!(db.list_light_apps().unwrap().iter().find(|r| r.id == "app-1").unwrap().pinned);
+
+        // Third sync removes old items and includes a duplicate score ID (must not fail or double-count)
+        let dup_s3 = Score {
+            id: "jwxt-score-2026-1-CS103-01".into(),
+            course_code: "CS103".into(),
+            course_name: "编译原理".into(),
+            ..s1.clone()
+        };
+        let new_cnt3 = db
+            .apply_partial_sync_tx(
+                None,
+                Some(&[s2.clone(), dup_s3.clone(), dup_s3.clone()]),
+                None,
+                Some(&[n2.clone(), n2.clone()]),
+                Some(&[t2.clone(), t2.clone()]),
+                Some(&[a2.clone(), a2.clone()]),
+                &[
+                    ("scores", "ok", ""),
+                    ("notifications", "ok", ""),
+                    ("todos", "ok", ""),
+                    ("light_apps", "ok", ""),
+                ],
+                Some("ylu_web"),
+                300,
+            )
+            .unwrap();
+        assert_eq!(new_cnt3, 1);
+        assert_eq!(db.list_scores(None).unwrap().len(), 2);
+        assert!(db.list_scores(None).unwrap().iter().all(|r| r.is_new));
+        assert_eq!(db.list_notifications().unwrap().len(), 1);
+        assert_eq!(db.list_todos().unwrap().len(), 1);
+        assert_eq!(db.list_light_apps().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_parse_portal_apps_resolves_relative_and_filters_unsafe_urls() {
+        let payload = serde_json::json!({
+            "meta": { "success": true },
+            "data": {
+                "appList": [
+                    { "appId": "1", "appName": "绝对路径", "appLink": "/service/home" },
+                    { "appId": "2", "appName": "协议相对", "appLink": "//ehall.yulinu.edu.cn/app" },
+                    { "appId": "3", "appName": "完整地址", "appLink": "https://www.yulinu.edu.cn/" },
+                    { "appId": "4", "appName": "JS注入", "appLink": "javascript:alert(1)" },
+                    { "appId": "5", "appName": "空锚点", "appLink": "#" },
+                    { "appId": "6", "appName": "空白", "appLink": "   " }
+                ]
+            }
+        });
+        let apps = parse_portal_apps_json(&payload, "http://newportal.yulinu.edu.cn:4106").unwrap();
+        assert_eq!(apps.len(), 3);
+        assert_eq!(apps[0].url, "http://newportal.yulinu.edu.cn:4106/service/home");
+        assert_eq!(apps[1].url, "http://ehall.yulinu.edu.cn/app");
+        assert_eq!(apps[2].url, "https://www.yulinu.edu.cn/");
+    }
+
+    #[test]
+    fn test_validate_campus_url_and_dual_lane_launch_target() {
+        let hosts = EndpointConfig::default().allowed_hosts;
+
+        // Verified campus cleartext HTTP hosts and ports >= 1024 allowed in Lane A
+        assert!(validate_campus_url("http://newportal.yulinu.edu.cn:8088/portal", &hosts).is_ok());
+        assert!(validate_campus_url("https://lib.yulinu.edu.cn/", &hosts).is_ok());
+        assert!(validate_campus_url("https://ywtb.yulinu.edu.cn:8443/", &hosts).is_ok());
+        assert!(validate_campus_url("http://59.75.98.24:9000/", &hosts).is_ok());
+        // Unverified HTTP campus subdomain rejected by Lane A (routes to Lane B external, zero cookies)
+        assert!(validate_campus_url("http://ehall.yulinu.edu.cn:8088/portal", &hosts).is_err());
+        assert!(validate_campus_url("http://lib.yulinu.edu.cn/", &hosts).is_err());
+        // Privileged non-HTTP port still rejected
+        assert!(validate_campus_url("http://newportal.yulinu.edu.cn:22/", &hosts).is_err());
+        // Auth hosts remain strictly HTTPS-only
+        assert!(validate_campus_url("http://cas.yulinu.edu.cn/lyuapServer/login", &hosts).is_err());
+        assert!(validate_campus_url("http://idp.yulinu.edu.cn/", &hosts).is_err());
+
+        let db = Database::open_in_memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = AppService::new(db.clone(), tmp.path().join("widget.json"));
+        let apps = vec![
+            LightApp {
+                id: "campus".into(),
+                title: "教务".into(),
+                category: "学习".into(),
+                url: "http://jwxt.yulinu.edu.cn:8081/jwglxt/".into(),
+                icon_key: "book".into(),
+                description: String::new(),
+                pinned: false,
+                sort_order: 1,
+            },
+            LightApp {
+                id: "carsi".into(),
+                title: "CARSI资源服务".into(),
+                category: "常用".into(),
+                url: "https://ds.carsi.edu.cn/login".into(),
+                icon_key: "globe".into(),
+                description: String::new(),
+                pinned: false,
+                sort_order: 2,
+            },
+            LightApp {
+                id: "loopback".into(),
+                title: "本地".into(),
+                category: "测试".into(),
+                url: "http://127.0.0.1:8080/admin".into(),
+                icon_key: "globe".into(),
+                description: String::new(),
+                pinned: false,
+                sort_order: 3,
+            },
+            LightApp {
+                id: "private-ip".into(),
+                title: "私网".into(),
+                category: "测试".into(),
+                url: "http://192.168.1.1/".into(),
+                icon_key: "globe".into(),
+                description: String::new(),
+                pinned: false,
+                sort_order: 4,
+            },
+            LightApp {
+                id: "js-bad".into(),
+                title: "脚本".into(),
+                category: "测试".into(),
+                url: "javascript:alert(1)".into(),
+                icon_key: "globe".into(),
+                description: String::new(),
+                pinned: false,
+                sort_order: 5,
+            },
+            LightApp {
+                id: "cas-http".into(),
+                title: "CAS明文".into(),
+                category: "测试".into(),
+                url: "http://cas.yulinu.edu.cn/lyuapServer/login".into(),
+                icon_key: "globe".into(),
+                description: String::new(),
+                pinned: false,
+                sort_order: 6,
+            },
+            LightApp {
+                id: "unverified-http".into(),
+                title: "未验证HTTP子域".into(),
+                category: "测试".into(),
+                url: "http://lib.yulinu.edu.cn/opac".into(),
+                icon_key: "library".into(),
+                description: String::new(),
+                pinned: false,
+                sort_order: 7,
+            },
+        ];
+        db.apply_partial_sync_tx(
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&apps),
+            &[("light_apps", "ok", "")],
+            Some("ylu_web"),
+            100,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            svc.resolve_launch_target(Some("campus"), None).unwrap(),
+            LaunchTarget::InApp { .. }
+        ));
+        assert!(matches!(
+            svc.resolve_launch_target(Some("carsi"), None).unwrap(),
+            LaunchTarget::External { ref url, .. } if url == "https://ds.carsi.edu.cn/login"
+        ));
+        assert!(matches!(
+            svc.resolve_launch_target(Some("unverified-http"), None).unwrap(),
+            LaunchTarget::External { ref url, .. } if url == "http://lib.yulinu.edu.cn/opac"
+        ));
+        assert!(svc.resolve_launch_target(Some("loopback"), None).is_err());
+        assert!(svc.resolve_launch_target(Some("private-ip"), None).is_err());
+        assert!(svc.resolve_launch_target(Some("js-bad"), None).is_err());
+        assert!(svc.resolve_launch_target(Some("cas-http"), None).is_err());
+        assert!(crate::auth::validate_external_http_url("http://localhost./").is_err());
+        assert!(crate::auth::validate_external_http_url("http://foo.local./").is_err());
+    }
+
+    #[test]
+    fn test_parse_jwxt_scores_fallback_cj_fields() {
+        let payload = serde_json::json!({
+            "items": [
+                {
+                    "xnm": "2026", "xnmmc": "2026-2027", "xqmmc": "1",
+                    "kch": "C1", "kcmc": "课程A", "ksxzdm": "01",
+                    "xf": "2", "cj": "", "bfzcj": "87", "jd": "3.7"
+                },
+                {
+                    "xnm": "2026", "xnmmc": "2026-2027", "xqmmc": "1",
+                    "kch": "C2", "kcmc": "课程B", "ksxzdm": "01",
+                    "xf": "2", "cj": "", "bfzcj": "", "cj2": "合格", "jd": "2.0"
+                }
+            ]
+        });
+        let scores = parse_jwxt_scores_json(&payload).unwrap();
+        assert_eq!(scores[0].score_raw, "87");
+        assert_eq!(scores[0].score_num, Some(87.0));
+        assert_eq!(scores[1].score_raw, "合格");
+        assert_eq!(scores[1].score_num, None);
+    }
+
+    #[test]
+    fn test_is_auth_expired_response_zfsoft_markers() {
+        use crate::auth::is_auth_expired_response;
+        assert!(is_auth_expired_response(
+            reqwest::StatusCode::OK,
+            None,
+            Some("text/html; charset=utf-8"),
+            "<html><title>提示</title><body>登录超时，请重新登录</body></html>"
+        ));
+        assert!(is_auth_expired_response(
+            reqwest::StatusCode::OK,
+            None,
+            Some("text/html"),
+            "<html><body>无权限访问该功能</body></html>"
+        ));
+        // Normal JSON containing similar text must NOT trigger false AuthExpired
+        assert!(!is_auth_expired_response(
+            reqwest::StatusCode::OK,
+            None,
+            Some("application/json"),
+            r#"{"items":[{"title":"关于无权限访问的公告"}]}"#
+        ));
+    }
+
+    #[test]
+    fn test_cookie_aad_v1_roundtrip_tamper_rejected_and_legacy_v0_upgrades() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("cookies_v3.db");
+        let master_key = [0x5Au8; 32];
+
+        // Seed a v2 database with a legacy (empty-AAD) cookie row
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute_batch(include_str!("../migrations/001_init.sql"))
+                .unwrap();
+            conn.execute_batch(include_str!("../migrations/002_v2_security_sync.sql"))
+                .unwrap();
+            conn.pragma_update(None, "user_version", 2).unwrap();
+        }
+        let temp_mem = Database::open(&db_path, master_key, "test", false).unwrap();
+        let ver: i32 = rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(ver, db::SCHEMA_VERSION);
+        assert_eq!(ver, 3);
+
+        // Encrypt legacy v0 row (empty AAD) and legacy v1 row (domain+path+name AAD)
+        let legacy_ct = temp_mem.encrypt_secret("legacy-sid-val").unwrap();
+        let legacy_ct_upper = temp_mem.encrypt_secret("legacy-upper-val").unwrap();
+        let v1_aad = b"ylxy-cookie-aad-v1\0newportal.yulinu.edu.cn\0/\0V1_SID";
+        let legacy_v1_ct = temp_mem.encrypt_secret_with_aad("v1-sid-val", v1_aad).unwrap();
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute(
+                "INSERT INTO session_cookies
+                 (domain, path, name, ciphertext, secure, http_only, host_only, same_site, expires_at, updated_at, aad_version)
+                 VALUES ('newportal.yulinu.edu.cn', '/', 'LEG_SID', ?1, 0, 1, 1, 'Lax', NULL, 100, 0)",
+                rusqlite::params![legacy_ct],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO session_cookies
+                 (domain, path, name, ciphertext, secure, http_only, host_only, same_site, expires_at, updated_at, aad_version)
+                 VALUES ('NEWPORTAL.YULINU.EDU.CN', '', 'LEG_UPPER', ?1, 0, 1, 1, 'Lax', NULL, 100, 0)",
+                rusqlite::params![legacy_ct_upper],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO session_cookies
+                 (domain, path, name, ciphertext, secure, http_only, host_only, same_site, expires_at, updated_at, aad_version)
+                 VALUES ('newportal.yulinu.edu.cn', '/', 'V1_SID', ?1, 1, 1, 1, 'Lax', NULL, 100, 1)",
+                rusqlite::params![legacy_v1_ct],
+            )
+            .unwrap();
+        }
+
+        // Loading transparently decrypts legacy v0 + v1 cookies and upgrades them in-place to aad_version = 2
+        let loaded = temp_mem.list_cookies().unwrap();
+        assert_eq!(loaded.len(), 3);
+        assert!(loaded.iter().any(|c| c.name == "LEG_SID" && c.value == "legacy-sid-val"));
+        assert!(loaded.iter().any(|c| c.name == "LEG_UPPER" && c.value == "legacy-upper-val"));
+        assert!(loaded.iter().any(|c| c.name == "V1_SID" && c.value == "v1-sid-val" && c.secure));
+        let upgraded_v0: i32 = rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .query_row(
+                "SELECT aad_version FROM session_cookies WHERE name = 'LEG_SID'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let upgraded_v1: i32 = rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .query_row(
+                "SELECT aad_version FROM session_cookies WHERE name = 'V1_SID'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(upgraded_v0, 2);
+        assert_eq!(upgraded_v1, 2);
+        // Second load MUST still decrypt the upgraded uppercase-domain/empty-path row cleanly!
+        let reloaded = temp_mem.list_cookies().unwrap();
+        assert!(reloaded.iter().any(|c| c.name == "LEG_UPPER" && c.value == "legacy-upper-val"));
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute("DELETE FROM session_cookies WHERE name IN ('LEG_UPPER', 'V1_SID')", [])
+                .unwrap();
+        }
+
+        // New cookie written via upsert_cookie_record uses aad_version = 2
+        temp_mem
+            .upsert_cookie_record(&PersistedCookie {
+                domain: "jwxt.yulinu.edu.cn".into(),
+                path: "/jwglxt".into(),
+                name: "JSESSIONID".into(),
+                value: "jwxt-sid-123".into(),
+                secure: true,
+                http_only: true,
+                host_only: true,
+                same_site: "Lax".into(),
+                expires_at: None,
+            })
+            .unwrap();
+        let new_ver: i32 = rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .query_row(
+                "SELECT aad_version FROM session_cookies WHERE name = 'JSESSIONID'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(new_ver, 2);
+        assert_eq!(temp_mem.list_cookies().unwrap().len(), 2);
+
+        // Tamper 0: flip `secure` (1 -> 0) on an aad_version = 2 row -> MUST fail verification!
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute(
+                "UPDATE session_cookies SET secure = 0 WHERE name = 'JSESSIONID'",
+                [],
+            )
+            .unwrap();
+        }
+        assert_eq!(temp_mem.list_cookies().unwrap().len(), 1);
+        // Restore secure=1, flip `host_only` (1 -> 0) -> MUST fail verification!
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute(
+                "UPDATE session_cookies SET secure = 1, host_only = 0 WHERE name = 'JSESSIONID'",
+                [],
+            )
+            .unwrap();
+        }
+        assert_eq!(temp_mem.list_cookies().unwrap().len(), 1);
+        // Restore host_only=1 -> works again
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute(
+                "UPDATE session_cookies SET host_only = 1 WHERE name = 'JSESSIONID'",
+                [],
+            )
+            .unwrap();
+        }
+        assert_eq!(temp_mem.list_cookies().unwrap().len(), 2);
+
+        // Tamper 1: swap domain of an aad_version = 2 row -> MUST fail verification (no fallback)
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute(
+                "UPDATE session_cookies SET domain = 'evil.example.com' WHERE name = 'JSESSIONID'",
+                [],
+            )
+            .unwrap();
+        }
+        let after_domain_tamper = temp_mem.list_cookies().unwrap();
+        assert_eq!(after_domain_tamper.len(), 1);
+        assert_eq!(after_domain_tamper[0].name, "LEG_SID");
+
+        // Tamper 2: swap path of the upgraded LEG_SID row -> MUST fail verification
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute(
+                "UPDATE session_cookies SET path = '/other' WHERE name = 'LEG_SID'",
+                [],
+            )
+            .unwrap();
+        }
+        assert!(temp_mem.list_cookies().unwrap().is_empty());
+
+        // Tamper 3: write fresh cookie via replace_cookies, then rename cookie name -> MUST fail verification
+        temp_mem
+            .replace_cookies(&[PersistedCookie {
+                domain: "cas.yulinu.edu.cn".into(),
+                path: "/lyuapServer".into(),
+                name: "TGC".into(),
+                value: "tgc-val".into(),
+                secure: true,
+                http_only: true,
+                host_only: true,
+                same_site: "Lax".into(),
+                expires_at: None,
+            }])
+            .unwrap();
+        assert_eq!(temp_mem.list_cookies().unwrap().len(), 1);
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute(
+                "UPDATE session_cookies SET name = 'SWAPPED_NAME' WHERE name = 'TGC'",
+                [],
+            )
+            .unwrap();
+        }
+        assert!(temp_mem.list_cookies().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_concurrent_sync_all_and_single_flight_portal_reauth() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+
+        let auth_hits = Arc::new(AtomicUsize::new(0));
+        let scores_fail = Arc::new(AtomicBool::new(false));
+        let second_phase = Arc::new(AtomicBool::new(false));
+        let auth_epoch_seen = Arc::new(AtomicBool::new(false));
+        let captured_exam_body = Arc::new(tokio::sync::Mutex::new(String::new()));
+
+        let auth_hits_srv = auth_hits.clone();
+        let scores_fail_srv = scores_fail.clone();
+        let second_phase_srv = second_phase.clone();
+        let auth_epoch_srv = auth_epoch_seen.clone();
+        let exam_body_srv = captured_exam_body.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let auth_hits = auth_hits_srv.clone();
+                let scores_fail = scores_fail_srv.clone();
+                let second_phase = second_phase_srv.clone();
+                let auth_ok = auth_epoch_srv.clone();
+                let exam_body = exam_body_srv.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 4096];
+                    loop {
+                        let n = sock.read(&mut tmp).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                        let txt = String::from_utf8_lossy(&buf);
+                        if let Some(hdr_end) = txt.find("\r\n\r\n") {
+                            let content_len = txt[..hdr_end]
+                                .lines()
+                                .find_map(|l| {
+                                    let (k, v) = l.split_once(':')?;
+                                    k.eq_ignore_ascii_case("content-length")
+                                        .then(|| v.trim().parse::<usize>().ok())
+                                        .flatten()
+                                })
+                                .unwrap_or(0);
+                            if buf.len() >= hdr_end + 4 + content_len {
+                                break;
+                            }
+                        }
+                    }
+                    if buf.is_empty() {
+                        return;
+                    }
+                    let req = String::from_utf8_lossy(&buf);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    let req_body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+
+                    let resp = if path.contains("/auth") {
+                        auth_hits.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                        auth_ok.store(true, Ordering::SeqCst);
+                        "HTTP/1.1 200 OK\r\nSet-Cookie: sid=fresh; Path=/; HttpOnly\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string()
+                    } else if path.contains("/tryLoginUserInfo") {
+                        let body = r#"{"meta":{"success":true},"data":{"userId":"u1","userName":"Tester","orgId":"o1"}}"#;
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    } else if path.contains("bodaNews")
+                        || path.contains("queryAppointCard")
+                        || path.contains("selectAppByCardId")
+                    {
+                        if !auth_ok.load(Ordering::SeqCst) {
+                            // Delay slightly so all 3 concurrent portal calls hit 302 before reauth finishes.
+                            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                            "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                        } else if path.contains("bodaNews") {
+                            let inner = if second_phase.load(Ordering::SeqCst) {
+                                r#"{\"data\":[{\"title\":\"保留通知\",\"date\":\"2026-12-20\",\"url\":\"https://jwc.yulinu.edu.cn/1\"}]}"#
+                            } else {
+                                r#"{\"data\":[{\"title\":\"保留通知\",\"date\":\"2026-12-20\",\"url\":\"https://jwc.yulinu.edu.cn/1\"},{\"title\":\"已删通知\",\"date\":\"2026-12-19\",\"url\":\"https://jwc.yulinu.edu.cn/2\"}]}"#
+                            };
+                            let body = format!(r#"{{"meta":{{"success":true}},"data":"{inner}"}}"#);
+                            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                        } else if path.contains("queryAppointCard") {
+                            let inner = if second_phase.load(Ordering::SeqCst) {
+                                r#"[{\"title\":\"保留待办\",\"dateTimes\":\"2027-01-05\",\"url\":\"https://jwc.yulinu.edu.cn/\"}]"#
+                            } else {
+                                r#"[{\"title\":\"保留待办\",\"dateTimes\":\"2027-01-05\",\"url\":\"https://jwc.yulinu.edu.cn/\"},{\"title\":\"已删待办\",\"dateTimes\":\"2027-01-06\",\"url\":\"https://jwc.yulinu.edu.cn/\"}]"#
+                            };
+                            let body = format!(r#"{{"meta":{{"success":true}},"data":{{"data":"{inner}"}}}}"#);
+                            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                        } else {
+                            let body = r#"{"meta":{"success":true},"data":{"appList":[{"appId":"a1","appName":"教务系统","appLink":"http://jwxt.yulinu.edu.cn/"}]}}"#;
+                            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                        }
+                    } else if path.contains("xskbcx_cxXsgrkb") {
+                        let body = r#"{"xsxx":{"XNM":"2025","XNMC":"2025-2026","XQMMC":"2","XQM":"12"},"kbList":[{"kch":"CS101","kcmc":"操作系统","xm":"张老师","cdmc":"101","xqj":"1","jcs":"1-2","zcd":"1-16周"}]}"#;
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    } else if path.contains("xskbcx_cxRjc") {
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]".to_string()
+                    } else if path.contains("kscx_cxXsksxxIndex") {
+                        *exam_body.lock().await = req_body.to_string();
+                        let body = r#"{"items":[{"kch":"CS101","kcmc":"操作系统","kssj":"2026-06-20(09:00-11:00)","cdmc":"101","zwh":"1","xnm":"2025","xqmmc":"2"}]}"#;
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    } else if path.contains("cjcx_cxXsgrcj") {
+                        if scores_fail.load(Ordering::SeqCst) {
+                            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                        } else {
+                            let body = r#"{"items":[{"xnm":"2026","xnmmc":"2026-2027","xqmmc":"1","kch":"CS101","kcmc":"操作系统","ksxzdm":"01","xf":"3.0","cj":"91","bfzcj":"91","jd":"4.0"}]}"#;
+                            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                        }
+                    } else {
+                        let body = r#"{"meta":{"success":true},"data":{"xn":"2026","xq":"1","zs":"1","xqj":"1","weekcount":"18","resultsJsonArr":[[""],[""],[""],[""],[""],[""],[""]]}}"#;
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    };
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("ylxy.db"), [8u8; 32], "test", false).unwrap();
+        db.set_provider_mode(ProviderMode::YluWeb).unwrap();
+        let cfg = EndpointConfig {
+            portal_base: base.clone(),
+            campus_base: base.clone(),
+            cas_login_url: format!("{base}/login"),
+            webvpn_prefix: Some(base.clone()),
+            allowed_hosts: vec!["127.0.0.1".into()],
+        };
+        let cas = std::sync::Arc::new(crate::auth::CasClient::new(db.clone(), cfg).unwrap());
+        let svc = AppService::new_with_cas_client(db.clone(), tmp.path().join("widget.json"), cas);
+        let report1 = svc.sync_all().await.unwrap();
+        assert_eq!(report1.courses_count, 1);
+        assert_eq!(report1.scores_count, 1);
+        assert_eq!(report1.exams_count, 1);
+        assert_eq!(report1.notifications_count, 2);
+        assert_eq!(report1.todos_count, 2);
+        assert_eq!(report1.light_apps_count, 1);
+        // Single-flight guarantee: 3 concurrent portal 302s triggered `/auth` EXACTLY once.
+        assert_eq!(auth_hits.load(Ordering::SeqCst), 1);
+        // Fresh-term handoff: `fetch_exams()` received `(xnm=2025, xqm=12)` directly from `fetch_timetable()`
+        // even though SQLite had NO prior term cached on this first sync.
+        let exam_req_body = captured_exam_body.lock().await.clone();
+        assert!(
+            exam_req_body.contains("xnm=2025") && exam_req_body.contains("xqm=12"),
+            "expected fresh term 2025/12 in exam body, got: {exam_req_body}"
+        );
+
+        // User marks surviving notice as read & surviving todo as completed
+        db.mark_notification_read("boda-0-2026-12-20", true).unwrap();
+        db.toggle_todo("todo-0-保留待办", true).unwrap();
+
+        // Second sync: scores fails with HTTP 500 (isolated!), while notices/todos remove deleted items
+        scores_fail.store(true, Ordering::SeqCst);
+        second_phase.store(true, Ordering::SeqCst);
+        let report2 = svc.sync_all().await.unwrap();
+        assert_eq!(report2.notifications_count, 1);
+        assert_eq!(report2.todos_count, 1);
+        assert_eq!(db.list_scores(None).unwrap().len(), 1); // preserved on partial failure
+        let sc_state = report2
+            .module_statuses
+            .iter()
+            .find(|m| m.module == "scores")
+            .unwrap();
+        assert_eq!(sc_state.status, "error");
+        let notifs = db.list_notifications().unwrap();
+        assert_eq!(notifs.len(), 1);
+        assert_eq!(notifs[0].title, "保留通知");
+        assert!(notifs[0].is_read);
+        let todos = db.list_todos().unwrap();
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0].title, "保留待办");
+        assert!(todos[0].completed);
+
+        server.abort();
+    }
+
+    #[test]
+    fn test_parse_portal_apps_rejects_all_invalid_non_empty_list() {
+        let payload = serde_json::json!({
+            "meta": { "success": true },
+            "data": {
+                "appList": [
+                    { "appId": "1", "appName": "坏链接", "appLink": "javascript:alert(1)" },
+                    { "appId": "2", "appName": "空链接", "appLink": "#" }
+                ]
+            }
+        });
+        assert!(matches!(
+            parse_portal_apps_json(&payload, "http://newportal.yulinu.edu.cn:4106"),
+            Err(CoreError::ParseChanged { module, .. }) if module == "light_apps"
+        ));
+        // Truly empty appList remains valid empty catalog
+        let empty = serde_json::json!({ "meta": { "success": true }, "data": { "appList": [] } });
+        assert!(parse_portal_apps_json(&empty, "http://newportal.yulinu.edu.cn:4106")
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_mode_switch_clears_real_session_and_discards_inflight_sync() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    // Slow down responses so mode switch fires mid-flight
+                    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    let body = if path.contains("xskbcx_cxXsgrkb") {
+                        r#"{"xsxx":{"XNM":"2026","XNMC":"2026-2027","XQMMC":"1","XQM":"3"},"kbList":[]}"#
+                    } else if path.contains("cjcx_cxXsgrcj") || path.contains("kscx_cxXsksxxIndex") {
+                        r#"{"items":[]}"#
+                    } else if path.contains("bodaNews") {
+                        r#"{"meta":{"success":true},"data":"{\"data\":[{\"title\":\"实网通知\",\"date\":\"2026-12-20\",\"url\":\"https://jwc.yulinu.edu.cn/\"}]}"}"#
+                    } else if path.contains("queryAppointCard") {
+                        r#"{"meta":{"success":true},"data":{"data":"[]"}}"#
+                    } else if path.contains("selectAppByCardId") {
+                        r#"{"meta":{"success":true},"data":{"appList":[]}}"#
+                    } else {
+                        r#"{"meta":{"success":true},"data":{"xn":"2026","xq":"1","zs":"1","xqj":"1","weekcount":"18","resultsJsonArr":[[""],[""],[""],[""],[""],[""],[""]]}}"#
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("ylxy.db"), [11u8; 32], "test", false).unwrap();
+        db.set_provider_mode(ProviderMode::YluWeb).unwrap();
+        db.set_student_profile(Some("real-uid"), Some("Real User")).unwrap();
+        db.set_meta("portal_user_id", "real-uid").unwrap();
+        db.set_meta("portal_org_id", "org-1").unwrap();
+        db.set_meta("logged_in", "1").unwrap();
+        db.upsert_cookie_record(&PersistedCookie {
+            domain: "newportal.yulinu.edu.cn".into(),
+            path: "/".into(),
+            name: "SID".into(),
+            value: "real-session".into(),
+            secure: false,
+            http_only: true,
+            host_only: true,
+            same_site: "Lax".into(),
+            expires_at: None,
+        })
+        .unwrap();
+
+        let cfg = EndpointConfig {
+            portal_base: base.clone(),
+            campus_base: base.clone(),
+            cas_login_url: format!("{base}/login"),
+            webvpn_prefix: Some(base.clone()),
+            allowed_hosts: vec!["127.0.0.1".into()],
+        };
+        let cas = std::sync::Arc::new(crate::auth::CasClient::new(db.clone(), cfg).unwrap());
+        let svc = AppService::new_with_cas_client(db.clone(), tmp.path().join("widget.json"), cas);
+
+        let svc_sync = svc.clone();
+        let sync_task = tokio::spawn(async move { svc_sync.sync_all().await });
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+
+        // Switch ylu_web -> mock mid-flight: MUST clear real session & discard stale sync commit
+        let auth = svc.set_provider_mode(ProviderMode::Mock).unwrap();
+        assert_eq!(auth.mode, ProviderMode::Mock);
+        assert!(!auth.logged_in);
+        assert!(auth.student_id.is_none());
+        assert_eq!(db.cookie_count().unwrap(), 0);
+        assert!(db.get_meta("portal_user_id").unwrap().is_none());
+
+        let sync_res = sync_task.await.unwrap();
+        assert!(sync_res.is_err(), "stale in-flight sync should be discarded");
+        assert!(db.list_notifications().unwrap().is_empty());
+
+        server.abort();
+    }
+
+    #[test]
+    fn test_cookie_epoch_discards_stale_snapshot_write() {
+        let db = Database::open_in_memory().unwrap();
+        let cas = crate::auth::CasClient::new(db.clone(), EndpointConfig::default()).unwrap();
+        let stale_epoch = cas.cookie_epoch();
+        let stale_cookie = PersistedCookie {
+            domain: "newportal.yulinu.edu.cn".into(),
+            path: "/".into(),
+            name: "STALE".into(),
+            value: "old".into(),
+            secure: false,
+            http_only: true,
+            host_only: true,
+            same_site: "Lax".into(),
+            expires_at: None,
+        };
+        // Simulate logout/clear_cookies happening after the async persist captured `stale_epoch`
+        cas.clear_cookies().unwrap();
+        let wrote = cas
+            .persist_snapshot_if_epoch(stale_epoch, &[stale_cookie])
+            .unwrap();
+        assert!(!wrote);
+        assert_eq!(db.cookie_count().unwrap(), 0);
     }
 }

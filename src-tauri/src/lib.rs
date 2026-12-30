@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use tauri::{Manager, State};
 use ylxy_core::{
     ApiError, AppService, AuthStatus, BootstrapState, CasChallenge, Database, EndpointConfig, Exam,
-    GpaScale, GpaSummary, LightApp, NotificationItem, ProviderMode, Score, SyncReport,
-    TimetableData, TodoItem, WebCookieItem,
+    GpaScale, GpaSummary, LaunchTarget, LightApp, NotificationItem, ProviderMode, Score,
+    SyncReport, TimetableData, TodoItem, WebCookieItem,
 };
 
 #[cfg(target_os = "android")]
@@ -75,6 +75,7 @@ fn consume_pending_auth_import(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PendingLaunchEntry {
+    launch_mode: String,
     url: String,
     title: String,
     cookies: Vec<WebCookieItem>,
@@ -120,6 +121,8 @@ struct AppState {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OpenLightAppResult {
+    launch_mode: String,
+    title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch_token: Option<String>,
     opened_by_desktop: bool,
@@ -234,9 +237,31 @@ fn toggle_light_app_pin(
         .map_err(ApiError::from)
 }
 
-/// Opens ONLY a registered campus light-app or notification by DB ID.
-/// - On Android: stores validated URL + cookies in single-use native memory and returns ONLY `launchToken`.
-/// - On Desktop: validates URL, propagates window-creation errors, and honestly reports `desktopSessionShared: false`.
+#[cfg(not(target_os = "android"))]
+fn open_external_url_on_desktop(url: &str) -> Result<(), ApiError> {
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("rundll32")
+        .arg("url.dll,FileProtocolHandler")
+        .arg(url)
+        .spawn()
+        .map_err(|e| ApiError::from(ylxy_core::CoreError::Platform(format!("无法启动系统浏览器: {e}"))))?;
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open")
+        .arg(url)
+        .spawn()
+        .map_err(|e| ApiError::from(ylxy_core::CoreError::Platform(format!("无法启动系统浏览器: {e}"))))?;
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let status = std::process::Command::new("xdg-open")
+        .arg(url)
+        .spawn()
+        .map_err(|e| ApiError::from(ylxy_core::CoreError::Platform(format!("无法启动系统浏览器: {e}"))))?;
+    let _ = status;
+    Ok(())
+}
+
+/// Opens ONLY a registered campus light-app or notification by DB ID (dual-lane policy):
+/// - `in_app`: trusted campus allowlist; Android injects scoped cookies via single-use JNI token.
+/// - `external`: public HTTP(S) outside allowlist; ZERO cookies, opened in system browser.
 #[tauri::command]
 async fn open_light_app(
     app: tauri::AppHandle,
@@ -244,51 +269,102 @@ async fn open_light_app(
     app_id: Option<String>,
     notification_id: Option<String>,
 ) -> Result<OpenLightAppResult, ApiError> {
-    let (url, title, cookies, allowed_hosts) = state
+    let target = state
         .service
         .resolve_launch_target(app_id.as_deref(), notification_id.as_deref())
         .map_err(ApiError::from)?;
 
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = cookies;
-        let _ = allowed_hosts;
-        let parsed = url::Url::parse(&url)
-            .map_err(|e| ApiError::from(ylxy_core::CoreError::DisallowedUrl(e.to_string())))?;
-        let label = format!(
-            "lightapp-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0)
-        );
-        tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::External(parsed))
-            .title(&title)
-            .inner_size(1024.0, 700.0)
-            .build()
-            .map_err(|e| ApiError::from(ylxy_core::CoreError::Platform(format!("无法打开窗口: {e}"))))?;
-        Ok(OpenLightAppResult {
-            launch_token: None,
-            opened_by_desktop: true,
-            desktop_session_shared: false,
-        })
-    }
-
-    #[cfg(target_os = "android")]
-    {
-        let _ = &app;
-        let token = issue_pending_launch(PendingLaunchEntry {
+    match target {
+        LaunchTarget::InApp {
             url,
             title,
             cookies,
             allowed_hosts,
-            created_at: Instant::now(),
-        })?;
-        Ok(OpenLightAppResult {
-            launch_token: Some(token),
-            opened_by_desktop: false,
-            desktop_session_shared: false,
-        })
+        } => {
+            #[cfg(not(target_os = "android"))]
+            {
+                let _ = cookies;
+                let _ = allowed_hosts;
+                let parsed = url::Url::parse(&url).map_err(|e| {
+                    ApiError::from(ylxy_core::CoreError::DisallowedUrl(e.to_string()))
+                })?;
+                let label = format!(
+                    "lightapp-{}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(0)
+                );
+                tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::External(parsed))
+                    .title(&title)
+                    .inner_size(1024.0, 700.0)
+                    .build()
+                    .map_err(|e| {
+                        ApiError::from(ylxy_core::CoreError::Platform(format!("无法打开窗口: {e}")))
+                    })?;
+                Ok(OpenLightAppResult {
+                    launch_mode: "in_app".to_string(),
+                    title,
+                    launch_token: None,
+                    opened_by_desktop: true,
+                    desktop_session_shared: false,
+                })
+            }
+
+            #[cfg(target_os = "android")]
+            {
+                let _ = &app;
+                let token = issue_pending_launch(PendingLaunchEntry {
+                    launch_mode: "in_app".to_string(),
+                    url,
+                    title: title.clone(),
+                    cookies,
+                    allowed_hosts,
+                    created_at: Instant::now(),
+                })?;
+                Ok(OpenLightAppResult {
+                    launch_mode: "in_app".to_string(),
+                    title,
+                    launch_token: Some(token),
+                    opened_by_desktop: false,
+                    desktop_session_shared: false,
+                })
+            }
+        }
+        LaunchTarget::External { url, title } => {
+            #[cfg(not(target_os = "android"))]
+            {
+                let _ = &app;
+                open_external_url_on_desktop(&url)?;
+                Ok(OpenLightAppResult {
+                    launch_mode: "external".to_string(),
+                    title,
+                    launch_token: None,
+                    opened_by_desktop: true,
+                    desktop_session_shared: false,
+                })
+            }
+
+            #[cfg(target_os = "android")]
+            {
+                let _ = &app;
+                let token = issue_pending_launch(PendingLaunchEntry {
+                    launch_mode: "external".to_string(),
+                    url,
+                    title: title.clone(),
+                    cookies: Vec::new(),
+                    allowed_hosts: Vec::new(),
+                    created_at: Instant::now(),
+                })?;
+                Ok(OpenLightAppResult {
+                    launch_mode: "external".to_string(),
+                    title,
+                    launch_token: Some(token),
+                    opened_by_desktop: false,
+                    desktop_session_shared: false,
+                })
+            }
+        }
     }
 }
 

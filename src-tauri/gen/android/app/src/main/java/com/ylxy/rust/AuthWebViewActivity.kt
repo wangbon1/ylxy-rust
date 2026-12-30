@@ -36,6 +36,7 @@ class AuthWebViewActivity : AppCompatActivity() {
     private lateinit var titleView: TextView
     private var completed = false
     private var portalCaptured = false
+    private var visitedJwxtThisSession = false
     private var portalUrl = ""
     private var portalCookies = ""
     private val handler = Handler(Looper.getMainLooper())
@@ -125,12 +126,24 @@ class AuthWebViewActivity : AppCompatActivity() {
             settings.domStorageEnabled = true
 
             webViewClient = object : WebViewClient() {
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    super.onPageCommitVisible(view, url)
+                    if (url == null || completed) return
+                    if (portalCaptured && isVerifiedJwxtPostLogin(url)) {
+                        visitedJwxtThisSession = true
+                        if (hasJwxtSessionCookie(url)) {
+                            captureJwxtAndFinish(url)
+                        }
+                    }
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (url == null || completed) return
                     if (!portalCaptured && isVerifiedPostLogin(url)) {
                         capturePortalAndStartJwxt(url)
                     } else if (portalCaptured && isVerifiedJwxtPostLogin(url)) {
+                        visitedJwxtThisSession = true
                         captureJwxtAndFinish(url)
                     }
                 }
@@ -147,7 +160,14 @@ class AuthWebViewActivity : AppCompatActivity() {
         root.addView(webView)
         setContentView(root)
         ViewCompat.requestApplyInsets(root)
-        webView.loadUrl(loginUrl)
+        // Clear any prior account's WebView cookies BEFORE starting a new login flow.
+        val cm = CookieManager.getInstance()
+        cm.removeAllCookies {
+            cm.flush()
+            if (!isFinishing && !isDestroyed && !completed && ::webView.isInitialized) {
+                webView.loadUrl(loginUrl)
+            }
+        }
     }
 
     private fun isVerifiedPostLogin(rawUrl: String): Boolean {
@@ -197,6 +217,18 @@ class AuthWebViewActivity : AppCompatActivity() {
         return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
+    private fun hasJwxtSessionCookie(jwxtPageUrl: String? = null): Boolean {
+        val cm = CookieManager.getInstance()
+        val combined = listOfNotNull(
+            cm.getCookie("http://jwxt.yulinu.edu.cn/jwglxt/"),
+            jwxtPageUrl?.let { cm.getCookie(it) }
+        ).joinToString(";")
+        return combined.split(';').any { part ->
+            val trimmed = part.trim()
+            trimmed.startsWith("JSESSIONID=", ignoreCase = true) && trimmed.length > "JSESSIONID=".length
+        }
+    }
+
     private fun capturePortalAndStartJwxt(pageUrl: String) {
         if (completed || portalCaptured) return
         portalCaptured = true
@@ -204,12 +236,20 @@ class AuthWebViewActivity : AppCompatActivity() {
         val cm = CookieManager.getInstance()
         cm.flush()
         portalCookies = mergeCookies(
-            cm.getCookie(pageUrl),
-            cm.getCookie("http://newportal.yulinu.edu.cn:4106/")
+            cm.getCookie("http://newportal.yulinu.edu.cn:4106/"),
+            cm.getCookie(pageUrl)
         )
         titleView.text = "正在同步正方教务会话..."
         val timeout = Runnable {
-            finishWithBundle("", "")
+            if (completed) return@Runnable
+            CookieManager.getInstance().flush()
+            val cur = webView.url ?: ""
+            // Only salvage JWXT cookies if this login session actually navigated into JWXT.
+            when {
+                visitedJwxtThisSession && isVerifiedJwxtPostLogin(cur) -> captureJwxtAndFinish(cur)
+                visitedJwxtThisSession && hasJwxtSessionCookie(cur) -> captureJwxtAndFinish("http://jwxt.yulinu.edu.cn/jwglxt/")
+                else -> finishWithBundle("", "")
+            }
         }
         jwxtTimeoutRunnable = timeout
         handler.postDelayed(timeout, 10000L)
@@ -222,10 +262,11 @@ class AuthWebViewActivity : AppCompatActivity() {
         jwxtTimeoutRunnable = null
         val cm = CookieManager.getInstance()
         cm.flush()
+        // Order matters: root `/` first, `/jwglxt/` second, exact page URL last so fresh `/jwglxt` JSESSIONID wins.
         val mergedJwxt = mergeCookies(
-            cm.getCookie(jwxtPageUrl),
+            cm.getCookie("http://jwxt.yulinu.edu.cn/"),
             cm.getCookie("http://jwxt.yulinu.edu.cn/jwglxt/"),
-            cm.getCookie("http://jwxt.yulinu.edu.cn/")
+            cm.getCookie(jwxtPageUrl)
         )
         finishWithBundle(jwxtPageUrl, mergedJwxt)
     }

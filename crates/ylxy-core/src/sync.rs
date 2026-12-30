@@ -1,11 +1,12 @@
 use chrono::{Local, Utc};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use crate::auth::{
-    host_matches_any, sanitize_allowed_hosts, validate_auth_url, validate_campus_url, CasClient,
-    BUILTIN_CAMPUS_HOSTS,
+    host_matches_any, sanitize_allowed_hosts, validate_auth_url, validate_campus_url,
+    validate_external_http_url, CasClient, BUILTIN_AUTH_HOSTS, BUILTIN_CAMPUS_HOSTS,
 };
 use crate::db::Database;
 use crate::error::{CoreError, CoreResult};
@@ -15,10 +16,27 @@ use crate::models::{
     GpaScale, GpaSummary, LightApp, NotificationItem, ProviderMode, Score, SyncReport,
     TimetableData, TodoItem, WebCookieItem,
 };
-use crate::providers::mock::MockProvider;
+use crate::providers::mock::{MockProvider, MOCK_DISPLAY_NAME, MOCK_STUDENT_ID};
 use crate::providers::ylu_web::YluWebProvider;
 use crate::providers::{CampusProvider, ModuleFetch};
 use crate::schedule::{current_week_for_term, export_exams_to_ics};
+
+/// Resolved target for launching a registered light-app or notification.
+/// - `InApp`: trusted campus host; carries scoped cookies strictly inside native memory.
+/// - `External`: public non-allowlisted HTTP(S) host; carries ZERO cookies.
+#[derive(Debug, Clone)]
+pub enum LaunchTarget {
+    InApp {
+        url: String,
+        title: String,
+        cookies: Vec<WebCookieItem>,
+        allowed_hosts: Vec<String>,
+    },
+    External {
+        url: String,
+        title: String,
+    },
+}
 
 /// High-level application service owning a persistent `CasClient` connection pool,
 /// non-blocking `spawn_blocking` SQLite access, and atomic SWR transactions.
@@ -28,16 +46,48 @@ pub struct AppService {
     widget_snapshot_path: PathBuf,
     cas_client: Arc<RwLock<Option<Arc<CasClient>>>>,
     pending_challenge: Arc<RwLock<Option<CasChallenge>>>,
+    mode_epoch: Arc<AtomicU64>,
 }
 
 impl AppService {
     pub fn new(db: Database, widget_snapshot_path: PathBuf) -> Self {
-        Self {
+        let svc = Self {
             db,
             widget_snapshot_path,
             cas_client: Arc::new(RwLock::new(None)),
             pending_challenge: Arc::new(RwLock::new(None)),
+            mode_epoch: Arc::new(AtomicU64::new(0)),
+        };
+        let _ = svc.purge_mock_if_ylu_mode();
+        svc
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_with_cas_client(
+        db: Database,
+        widget_snapshot_path: PathBuf,
+        cas_client: Arc<CasClient>,
+    ) -> Self {
+        Self {
+            db,
+            widget_snapshot_path,
+            cas_client: Arc::new(RwLock::new(Some(cas_client))),
+            pending_challenge: Arc::new(RwLock::new(None)),
+            mode_epoch: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    /// Idempotent self-healing helper for upgraded installs already in `ylu_web` mode
+    /// that still carry leftover `MockProvider` rows or demo profile metadata.
+    pub fn purge_mock_if_ylu_mode(&self) -> CoreResult<usize> {
+        if self.db.get_provider_mode()? != ProviderMode::YluWeb {
+            return Ok(0);
+        }
+        let deleted = self.db.purge_mock_rows()?;
+        if deleted > 0 && self.db.list_courses(None)?.is_empty() {
+            let _ = std::fs::remove_file(&self.widget_snapshot_path);
+        }
+        Ok(deleted)
     }
 
     pub fn db(&self) -> &Database {
@@ -95,6 +145,7 @@ impl AppService {
     }
 
     pub fn bootstrap_state(&self) -> CoreResult<BootstrapState> {
+        let _ = self.purge_mock_if_ylu_mode();
         let timetable = self.get_timetable(None)?;
         let scores = self.db.list_scores(None)?;
         let gpa = calculate_gpa(&scores, GpaScale::Standard4, &HashSet::new());
@@ -154,10 +205,14 @@ impl AppService {
     ///    failed / unsupported modules preserve cached rows and record their status.
     /// 3) Only returns `Err` when all non-unsupported modules fail.
     pub async fn sync_all(&self) -> CoreResult<SyncReport> {
+        let start_epoch = self.mode_epoch.load(Ordering::SeqCst);
         let svc_clone = self.clone();
-        let (mode, provider) = tokio::task::spawn_blocking(move || svc_clone.active_provider())
-            .await
-            .map_err(|e| CoreError::Storage(e.to_string()))??;
+        let (mode, provider) = tokio::task::spawn_blocking(move || -> CoreResult<_> {
+            let _ = svc_clone.purge_mock_if_ylu_mode();
+            svc_clone.active_provider()
+        })
+        .await
+        .map_err(|e| CoreError::Storage(e.to_string()))??;
 
         let fmt_err = |e: &CoreError| -> String {
             match e {
@@ -168,11 +223,27 @@ impl AppService {
             }
         };
 
+        // Fetch independent modules concurrently (no SQLite write lock held during network I/O).
+        // `timetable` runs before `exams` within the JWXT lane so they don't race on term/session;
+        // `scores` and the 3 portal modules (`notifications`, `todos`, `light_apps`) run in parallel.
+        let ((timetable_res, exams_res), scores_res, notifications_res, todos_res, light_apps_res) =
+            tokio::join!(
+                async {
+                    let tt = provider.fetch_timetable().await;
+                    let ex = provider.fetch_exams().await;
+                    (tt, ex)
+                },
+                provider.fetch_scores(),
+                provider.fetch_notifications(),
+                provider.fetch_todos(),
+                provider.fetch_light_apps(),
+            );
+
         let mut module_outcomes: Vec<(&'static str, &'static str, String)> = Vec::with_capacity(6);
         let mut first_error: Option<CoreError> = None;
         let mut ok_count = 0usize;
 
-        let timetable = match provider.fetch_timetable().await {
+        let timetable = match timetable_res {
             Ok(ModuleFetch::Data(data)) => {
                 ok_count += 1;
                 module_outcomes.push(("timetable", "ok", String::new()));
@@ -196,7 +267,7 @@ impl AppService {
             }
         };
 
-        let scores = match provider.fetch_scores().await {
+        let scores = match scores_res {
             Ok(ModuleFetch::Data(data)) => {
                 ok_count += 1;
                 module_outcomes.push(("scores", "ok", String::new()));
@@ -220,7 +291,7 @@ impl AppService {
             }
         };
 
-        let exams = match provider.fetch_exams().await {
+        let exams = match exams_res {
             Ok(ModuleFetch::Data(data)) => {
                 ok_count += 1;
                 module_outcomes.push(("exams", "ok", String::new()));
@@ -244,7 +315,7 @@ impl AppService {
             }
         };
 
-        let notifications = match provider.fetch_notifications().await {
+        let notifications = match notifications_res {
             Ok(data) => {
                 ok_count += 1;
                 module_outcomes.push(("notifications", "ok", String::new()));
@@ -259,7 +330,7 @@ impl AppService {
             }
         };
 
-        let todos = match provider.fetch_todos().await {
+        let todos = match todos_res {
             Ok(data) => {
                 ok_count += 1;
                 module_outcomes.push(("todos", "ok", String::new()));
@@ -274,7 +345,7 @@ impl AppService {
             }
         };
 
-        let light_apps = match provider.fetch_light_apps().await {
+        let light_apps = match light_apps_res {
             Ok(data) => {
                 ok_count += 1;
                 module_outcomes.push(("light_apps", "ok", String::new()));
@@ -304,8 +375,16 @@ impl AppService {
 
         let db = self.db.clone();
         let snap = self.widget_snapshot_path.clone();
+        let mode_epoch = self.mode_epoch.clone();
         let (new_scores_count, widget_snapshot_updated, module_statuses) =
             tokio::task::spawn_blocking(move || -> CoreResult<_> {
+                if mode_epoch.load(Ordering::SeqCst) != start_epoch
+                    || db.get_provider_mode()? != mode
+                {
+                    return Err(CoreError::InvalidInput(
+                        "数据源模式或缓存状态已切换，本次过期同步结果已丢弃".into(),
+                    ));
+                }
                 let outcome_refs: Vec<(&str, &str, &str)> = module_outcomes
                     .iter()
                     .map(|(m, s, msg)| (*m, *s, msg.as_str()))
@@ -324,11 +403,16 @@ impl AppService {
                     Some(mode_str),
                     now,
                 )?;
-                if mode == ProviderMode::Mock && ok_count > 0 && db.get_meta("student_id")?.is_none() {
-                    db.set_student_profile(Some("2023041018"), Some("榆苑体验账号"))?;
+                if mode == ProviderMode::Mock
+                    && ok_count > 0
+                    && mode_epoch.load(Ordering::SeqCst) == start_epoch
+                    && db.get_provider_mode()? == mode
+                    && db.get_meta("student_id")?.is_none()
+                {
+                    db.set_student_profile(Some(MOCK_STUDENT_ID), Some(MOCK_DISPLAY_NAME))?;
                     db.set_meta("logged_in", "1")?;
                 }
-                let updated = if has_timetable {
+                let updated = if has_timetable && mode_epoch.load(Ordering::SeqCst) == start_epoch {
                     db.write_widget_timetable_snapshot(&snap).is_ok()
                 } else {
                     false
@@ -505,14 +589,31 @@ impl AppService {
         .map_err(|e| CoreError::Storage(e.to_string()))?
     }
 
+    fn clear_active_cas_cookies(&self) -> CoreResult<()> {
+        let maybe_client = self.cas_client.read().ok().and_then(|g| g.clone());
+        if let Some(cas) = maybe_client {
+            cas.clear_cookies()?;
+        } else {
+            self.db.clear_session()?;
+        }
+        Ok(())
+    }
+
     pub fn logout(&self) -> CoreResult<AuthStatus> {
-        self.db.clear_session()?;
+        self.mode_epoch.fetch_add(1, Ordering::SeqCst);
+        self.clear_active_cas_cookies()?;
         self.reset_cas_client();
         self.get_auth_status()
     }
 
     pub fn set_provider_mode(&self, mode: ProviderMode) -> CoreResult<AuthStatus> {
+        let prev_mode = self.db.get_provider_mode()?;
+        self.mode_epoch.fetch_add(1, Ordering::SeqCst);
         self.db.set_provider_mode(mode)?;
+        if prev_mode != mode {
+            self.clear_cache()?;
+            self.clear_active_cas_cookies()?;
+        }
         self.reset_cas_client();
         self.get_auth_status()
     }
@@ -640,13 +741,17 @@ impl AppService {
         self.db.toggle_light_app_pin(id, pinned)
     }
 
-    /// Resolve a registered light-app or notification URL strictly from SQLite,
-    /// validate it against the campus allowlist, and return matching cookies for **native** use only.
+    /// Resolve a registered light-app or notification URL strictly from SQLite using a dual-lane
+    /// launch policy:
+    /// - Lane A (`LaunchTarget::InApp`): trusted campus allowlist (`validate_campus_url`), cookies
+    ///   returned strictly for native memory injection.
+    /// - Lane B (`LaunchTarget::External`): valid public HTTP(S) URL outside the campus allowlist
+    ///   (e.g. CARSI / third-party SaaS), ZERO cookies. Auth hosts over HTTP are always rejected.
     pub fn resolve_launch_target(
         &self,
         app_id: Option<&str>,
         notification_id: Option<&str>,
-    ) -> CoreResult<(String, String, Vec<WebCookieItem>, Vec<String>)> {
+    ) -> CoreResult<LaunchTarget> {
         let cfg = self.db.get_endpoint_config()?;
         let (title, raw_url) = if let Some(id) = app_id {
             let app = self
@@ -664,13 +769,37 @@ impl AppService {
             return Err(CoreError::InvalidInput("缺少应用或通知 ID".into()));
         };
 
-        let validated = validate_campus_url(&raw_url, &cfg.allowed_hosts)?;
-        let cas = self.get_or_init_cas_client()?;
-        let cookies = cas.cookies_for_url(validated.as_str())?;
-        Ok((validated.to_string(), title, cookies, cfg.allowed_hosts))
+        match validate_campus_url(&raw_url, &cfg.allowed_hosts) {
+            Ok(validated) => {
+                let cas = self.get_or_init_cas_client()?;
+                let cookies = cas.cookies_for_url(validated.as_str())?;
+                Ok(LaunchTarget::InApp {
+                    url: validated.to_string(),
+                    title,
+                    cookies,
+                    allowed_hosts: cfg.allowed_hosts,
+                })
+            }
+            Err(campus_err) => {
+                let external = validate_external_http_url(&raw_url)?;
+                if external.scheme().eq_ignore_ascii_case("http")
+                    && external
+                        .host_str()
+                        .map(|h| host_matches_any(h, BUILTIN_AUTH_HOSTS))
+                        .unwrap_or(false)
+                {
+                    return Err(campus_err);
+                }
+                Ok(LaunchTarget::External {
+                    url: external.to_string(),
+                    title,
+                })
+            }
+        }
     }
 
     pub fn clear_cache(&self) -> CoreResult<()> {
+        self.mode_epoch.fetch_add(1, Ordering::SeqCst);
         self.db.clear_cache()?;
         let _ = std::fs::remove_file(&self.widget_snapshot_path);
         Ok(())

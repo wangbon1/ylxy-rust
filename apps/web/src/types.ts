@@ -155,7 +155,9 @@ export interface SyncReport {
 }
 
 export interface OpenLightAppResult {
+  launchMode?: 'in_app' | 'external'
   launchToken?: string
+  title?: string
   openedByDesktop: boolean
   desktopSessionShared: boolean
 }
@@ -177,7 +179,9 @@ export interface BootstrapState {
 }
 
 export interface YlxyAndroidBridge {
-  openLightAppByToken: (launchToken: string) => void
+  openLightAppByToken: (launchToken: string) => string | void
+  openExternalByToken?: (launchToken: string) => string | void
+  clearWebViewCookies?: () => void
   openAuthWebView: () => void
   refreshWidget: () => void
   getSafeInsetsJson?: () => string

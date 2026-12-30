@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Exam, GpaScale, GpaSummary, ModuleSyncStatus, Score } from '../types'
+import type { Exam, GpaScale, GpaSummary, ModuleSyncStatus, ProviderMode, Score } from '../types'
 import { api } from '../api/client'
 import MikuIcons from '../components/MikuIcons.vue'
 import MikuDecor from '../components/MikuDecor.vue'
@@ -10,11 +10,14 @@ const props = defineProps<{
   initialGpa: GpaSummary
   exams: Exam[]
   moduleStatuses: ModuleSyncStatus[]
+  authMode?: ProviderMode
+  syncing?: boolean
 }>()
 
 const emit = defineEmits<{
-  (e: 'toast', msg: string): void
+  (e: 'toast', msg: string, kind?: 'info' | 'error'): void
   (e: 'scoresUpdated', items: Score[]): void
+  (e: 'sync'): void
 }>()
 
 const subTab = ref<'scores' | 'exams'>('scores')
@@ -34,14 +37,43 @@ const examsStatus = computed(() =>
 )
 
 const termOptions = computed(() => {
-  const set = new Set(props.scores.map((s) => s.termId))
+  const set = new Set(props.scores.map((s) => s.termId).filter(Boolean))
   return ['all', ...Array.from(set).sort().reverse()]
+})
+
+watch(termOptions, (opts) => {
+  if (!opts.includes(selectedTerm.value)) {
+    selectedTerm.value = 'all'
+  }
 })
 
 const filteredScores = computed(() =>
   selectedTerm.value === 'all'
     ? props.scores
     : props.scores.filter((s) => s.termId === selectedTerm.value),
+)
+
+const isScoresError = computed(() =>
+  ['error', 'auth_expired', 'expired', 'degraded'].includes(scoresStatus.value?.status ?? ''),
+)
+const isExamsError = computed(() =>
+  ['error', 'auth_expired', 'expired', 'degraded'].includes(examsStatus.value?.status ?? ''),
+)
+
+const gpaDisplay = computed(() =>
+  gpa.value.courseCount > 0 && Number.isFinite(gpa.value.gpa)
+    ? gpa.value.gpa.toFixed(3)
+    : '--',
+)
+const avgScoreDisplay = computed(() =>
+  gpa.value.courseCount > 0 && Number.isFinite(gpa.value.weightedAvgScore)
+    ? gpa.value.weightedAvgScore.toFixed(2)
+    : '--',
+)
+const totalCreditsDisplay = computed(() =>
+  Number.isFinite(gpa.value.totalCredits)
+    ? gpa.value.totalCredits.toFixed(1)
+    : '0.0',
 )
 
 async function recalc() {
@@ -175,12 +207,17 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
       </div>
 
       <div
-        v-else-if="scoresStatus?.status === 'error'"
+        v-else-if="isScoresError"
         class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#E12885]"
       >
         <MikuIcons name="shield" class-name="w-4 h-4 text-[#A61458] dark:text-[#FF99C8] shrink-0 mt-0.5" />
         <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          成绩同步暂时失败（{{ scoresStatus.errorMsg || '请检查校园网或认证状态' }}），已保留本地旧缓存。可在「设置」重新网页认证或点击重试。
+          <template v-if="scores.length > 0">
+            成绩同步暂时失败（{{ scoresStatus?.errorMsg || '请检查校园网或认证状态' }}），已保留本地旧缓存。可在「设置」重新网页认证或点击重试。
+          </template>
+          <template v-else>
+            成绩同步暂时失败（{{ scoresStatus?.errorMsg || '请检查校园网或认证状态' }}）。当前暂无本地成绩缓存，请前往「设置」重新网页认证后再试。
+          </template>
         </span>
       </div>
 
@@ -209,7 +246,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
               <span>加权平均绩点（估算值，以教务处正式成绩单为准）</span>
             </div>
             <div class="text-4xl font-extrabold tracking-tight mt-1.5 tabular-nums text-white drop-shadow-[0_2px_12px_rgba(122,242,232,0.28)]">
-              {{ gpa.gpa.toFixed(3) }}
+              {{ gpaDisplay }}
             </div>
           </div>
           <div class="flex gap-1.5 flex-wrap">
@@ -233,11 +270,11 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
         <div class="relative z-10 grid grid-cols-3 divide-x divide-white/14 mt-4 pt-3.5 border-t border-white/16 text-center">
           <div class="px-2">
             <div class="text-[11px] text-[#C7F7F3]/85">加权均分</div>
-            <div class="text-base font-bold tabular-nums mt-0.5 text-white">{{ gpa.weightedAvgScore.toFixed(2) }}</div>
+            <div class="text-base font-bold tabular-nums mt-0.5 text-white">{{ avgScoreDisplay }}</div>
           </div>
           <div class="px-2">
             <div class="text-[11px] text-[#C7F7F3]/85">总学分</div>
-            <div class="text-base font-bold tabular-nums mt-0.5 text-white">{{ gpa.totalCredits.toFixed(1) }}</div>
+            <div class="text-base font-bold tabular-nums mt-0.5 text-white">{{ totalCreditsDisplay }}</div>
           </div>
           <div class="px-2">
             <div class="text-[11px] text-[#C7F7F3]/85">计入课程</div>
@@ -307,17 +344,36 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
               {{ s.scoreRaw }}
             </div>
             <div class="text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] tabular-nums">
-              绩点 {{ s.gpaPoint != null ? s.gpaPoint.toFixed(1) : '--' }}
+              绩点 {{ s.gpaPoint != null && Number.isFinite(s.gpaPoint) ? s.gpaPoint.toFixed(1) : '--' }}
             </div>
           </div>
         </label>
       </div>
       <div
         v-else
-        class="glass-panel rounded-3xl py-14 text-center text-xs text-[#3B5B64] dark:text-[#9CC7CC] flex flex-col items-center gap-2.5"
+        class="glass-panel rounded-3xl py-14 px-6 text-center text-xs text-[#3B5B64] dark:text-[#9CC7CC] flex flex-col items-center gap-3"
       >
         <MikuDecor variant="ribbon-bow" tone="teal" class-name="w-14 h-8 opacity-55" />
-        <span>暂无成绩数据，同步教务系统后将在这里显示</span>
+        <p class="leading-relaxed max-w-xs">
+          <template v-if="isScoresError">
+            未能获取教务成绩，请前往「设置」重新完成网页认证后再次同步。
+          </template>
+          <template v-else-if="authMode === 'ylu_web'">
+            当前教务系统暂无可显示的成绩记录，可点击下方按钮刷新同步。
+          </template>
+          <template v-else>
+            暂无成绩数据，同步教务系统后将在这里显示
+          </template>
+        </p>
+        <button
+          type="button"
+          :disabled="syncing"
+          @click="emit('sync')"
+          class="px-4 py-1.5 rounded-full miku-btn-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+        >
+          <MikuIcons name="refresh" class-name="w-3.5 h-3.5" />
+          <span>{{ syncing ? '同步中...' : '重新同步' }}</span>
+        </button>
       </div>
     </template>
 
@@ -334,12 +390,17 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
       </div>
 
       <div
-        v-else-if="examsStatus?.status === 'error'"
+        v-else-if="isExamsError"
         class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#E12885]"
       >
         <MikuIcons name="shield" class-name="w-4 h-4 text-[#A61458] dark:text-[#FF99C8] shrink-0 mt-0.5" />
         <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-          考试安排同步暂时失败（{{ examsStatus.errorMsg || '请检查校园网或认证状态' }}），已保留本地旧缓存。可在「设置」重新网页认证或点击重试。
+          <template v-if="exams.length > 0">
+            考试安排同步暂时失败（{{ examsStatus?.errorMsg || '请检查校园网或认证状态' }}），已保留本地旧缓存。可在「设置」重新网页认证或点击重试。
+          </template>
+          <template v-else>
+            考试安排同步暂时失败（{{ examsStatus?.errorMsg || '请检查校园网或认证状态' }}）。当前暂无本地缓存，请前往「设置」重新网页认证后再试。
+          </template>
         </span>
       </div>
 
