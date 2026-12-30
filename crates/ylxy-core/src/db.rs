@@ -386,9 +386,9 @@ impl Database {
                 .find(|(m, _)| *m == module)
                 .map(|(_, reason)| *reason)
                 .or_else(|| {
-                    if module == "scores" && scores.is_none() {
-                        Some("该模块暂未接入")
-                    } else if module == "exams" && exams.is_none() {
+                    if (module == "scores" && scores.is_none())
+                        || (module == "exams" && exams.is_none())
+                    {
                         Some("该模块暂未接入")
                     } else {
                         None

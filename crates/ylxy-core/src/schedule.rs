@@ -96,7 +96,7 @@ pub fn date_for_week_day(term: &Term, week: u8, day_of_week: u8) -> Option<Naive
 }
 
 /// Filter courses active in a given week.
-pub fn courses_for_week<'a>(courses: &'a [Course], week: u8) -> Vec<&'a Course> {
+pub fn courses_for_week(courses: &[Course], week: u8) -> Vec<&Course> {
     let mut out: Vec<&Course> = courses
         .iter()
         .filter(|c| is_active_in_week(c.weeks_bitmap, week))
@@ -106,7 +106,7 @@ pub fn courses_for_week<'a>(courses: &'a [Course], week: u8) -> Vec<&'a Course> 
 }
 
 /// Filter courses active on a specific `(week, day_of_week)`.
-pub fn courses_for_day<'a>(courses: &'a [Course], week: u8, day_of_week: u8) -> Vec<&'a Course> {
+pub fn courses_for_day(courses: &[Course], week: u8, day_of_week: u8) -> Vec<&Course> {
     let mut out: Vec<&Course> = courses
         .iter()
         .filter(|c| c.day_of_week == day_of_week && is_active_in_week(c.weeks_bitmap, week))

@@ -28,7 +28,7 @@ import androidx.core.view.WindowInsetsCompat
  * Two-stage session capture:
  * 1. Capture `newportal.yulinu.edu.cn` cookies after CAS login completes.
  * 2. Reuse the same WebView (sharing BoringSSL + CAS TGC) to visit `jwxt.yulinu.edu.cn/sso/lyiotlogin`
- *    and capture `/jwglxt/` cookies (with a 6s timeout so login never hangs).
+ *    and capture `/jwglxt/` cookies (with a 10s timeout so login never hangs).
  */
 class AuthWebViewActivity : AppCompatActivity() {
 

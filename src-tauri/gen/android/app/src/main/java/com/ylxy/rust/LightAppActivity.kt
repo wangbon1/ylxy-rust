@@ -267,10 +267,10 @@ class LightAppActivity : AppCompatActivity() {
             cm.setAcceptThirdPartyCookies(webView, true)
             for (i in 0 until cookies.length()) {
                 val obj = cookies.getJSONObject(i)
-                val name = obj.optString("name")
-                val value = obj.optString("value")
-                val domain = obj.optString("domain")
-                val path = obj.optString("path", "/")
+                val name = sanitizeCookieAttr(obj.optString("name"))
+                val value = sanitizeCookieAttr(obj.optString("value"))
+                val domain = sanitizeCookieAttr(obj.optString("domain"))
+                val path = sanitizeCookieAttr(obj.optString("path", "/"))
                 val secure = obj.optBoolean("secure", false)
                 val httpOnly = obj.optBoolean("httpOnly", false)
                 if (name.isEmpty()) continue
@@ -292,13 +292,19 @@ class LightAppActivity : AppCompatActivity() {
         }
     }
 
+    private fun sanitizeCookieAttr(raw: String): String =
+        raw.replace(";", "").replace("\r", "").replace("\n", "").trim()
+
     private fun isAllowedUri(uri: Uri): Boolean {
         val scheme = uri.scheme?.lowercase() ?: return false
         if (scheme != "http" && scheme != "https") return false
         if (!uri.userInfo.isNullOrEmpty()) return false
         val host = uri.host?.lowercase() ?: return false
         if (uri.port !in allowedPorts) return false
-        val hostOk = allowedHosts.any { allowed -> host == allowed || host.endsWith(".$allowed") }
+        val isIp = host.all { it.isDigit() || it == '.' } || host.contains(':')
+        val hostOk = allowedHosts.any { allowed ->
+            host == allowed || (!isIp && host.endsWith(".$allowed"))
+        }
         if (!hostOk) return false
         if (scheme == "http" && host !in cleartextAllowedHosts) return false
         return true

@@ -318,7 +318,7 @@ onMounted(() => {
         </div>
       </header>
 
-      <main class="flex-1 p-3.5 mobile-main-pad md:p-6 md:pl-3 md:pb-8 max-w-5xl w-full mx-auto space-y-4">
+      <main class="flex-1 px-3.5 pt-3.5 mobile-main-pad md:p-6 md:pl-3 md:pb-8 max-w-5xl w-full mx-auto space-y-4">
         <!-- Persistent Dismissible Error Banner -->
         <div
           v-if="errorBanner"

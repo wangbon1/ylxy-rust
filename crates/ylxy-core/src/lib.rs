@@ -21,7 +21,7 @@ mod tests {
 
     use crate::auth::{
         compute_portal_csrf, is_verified_post_login_url, parse_cas_login_html, rsa_encrypt_shapiro,
-        validate_campus_url,
+        validate_auth_url, validate_campus_url,
     };
     use crate::gpa::{calculate_gpa, score_to_point};
     use crate::providers::ylu_web::{
@@ -143,7 +143,7 @@ mod tests {
             course_name: "Rust".into(),
             ..s1.clone()
         };
-        db.apply_full_sync_tx(&[], &[], Some(&[s1.clone()]), Some(&[]), &[], &[], &[], &[], 100)
+        db.apply_full_sync_tx(&[], &[], Some(std::slice::from_ref(&s1)), Some(&[]), &[], &[], &[], &[], 100)
             .unwrap();
         let new_cnt = db
             .apply_full_sync_tx(
@@ -429,8 +429,10 @@ mod tests {
         assert!(validate_auth_url("https://cas.yulinu.edu.cn:8443/lyuapServer/login").is_err());
 
         // WebVPN prefix validation
-        let mut bad_vpn = EndpointConfig::default();
-        bad_vpn.webvpn_prefix = Some("http://webvpn.yulinu.edu.cn".into());
+        let mut bad_vpn = EndpointConfig {
+            webvpn_prefix: Some("http://webvpn.yulinu.edu.cn".into()),
+            ..Default::default()
+        };
         assert!(svc.update_endpoint_config(bad_vpn.clone()).is_err());
         bad_vpn.webvpn_prefix = Some("https://evil.com/vpn".into());
         assert!(svc.update_endpoint_config(bad_vpn.clone()).is_err());
@@ -578,7 +580,7 @@ mod tests {
             &[],
             &[],
             Some(&[score]),
-            Some(&[exam.clone()]),
+            Some(std::slice::from_ref(&exam)),
             &[],
             &[],
             &[],
@@ -1285,7 +1287,7 @@ mod tests {
 
         db.apply_partial_sync_tx(
             None,
-            Some(&[score.clone()]),
+            Some(std::slice::from_ref(&score)),
             None,
             Some(&[notice]),
             None,
@@ -1400,6 +1402,75 @@ mod tests {
         assert_eq!(json.pointer("/data").and_then(|v| v.as_str()), Some("ok"));
         assert_eq!(api_hits.load(Ordering::SeqCst), 2);
         assert_eq!(auth_hits.load(Ordering::SeqCst), 1);
+
+        server.abort();
+    }
+
+    #[test]
+    fn test_validate_auth_url_rejects_http_campus_urls() {
+        assert!(validate_auth_url("https://cas.yulinu.edu.cn/lyuapServer/login").is_ok());
+        assert!(validate_auth_url("http://newportal.yulinu.edu.cn:4106/auth").is_err());
+        assert!(validate_auth_url("http://jwxt.yulinu.edu.cn/sso/lyiotlogin").is_err());
+        assert!(validate_auth_url("https://evil.example.com/login").is_err());
+    }
+
+    #[tokio::test]
+    async fn test_login_cas_rejects_excessive_redirects() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://127.0.0.1:{}", addr.port());
+        let base_srv = base.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let loc = format!("{base_srv}/hop");
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let resp = format!(
+                        "HTTP/1.1 302 Found\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let db = Database::open_in_memory().unwrap();
+        let cfg = EndpointConfig {
+            portal_base: base.clone(),
+            campus_base: base.clone(),
+            cas_login_url: format!("{base}/login"),
+            webvpn_prefix: None,
+            allowed_hosts: vec!["127.0.0.1".into()],
+        };
+        let cas = crate::auth::CasClient::new(db, cfg).unwrap();
+        let challenge = CasChallenge {
+            login_url: format!("{base}/login"),
+            execution: None,
+            lt: None,
+            action_url: format!("{base}/login"),
+            rsa_exp_hex: Some("010001".into()),
+            rsa_mod_hex: Some("00c724d1e5b808979a380701c7f0694054ba3301e445567f2c2fcdb925b178079864c50db8e8cc4c2166cb709d5499e964357df3a44e75b9b894cd0dff3c323bb109bb525cdde27ac05a71d156696874d1f53d20ed521620e63d077264ca9463f892ae37b261b0396f8bfcfe0f6f26c097762e0c0bee7822aa538bf4c9ab068443".into()),
+            has_captcha: false,
+            captcha_data_url: None,
+        };
+        let err = cas
+            .login_cas("20260001", "secret", None, &challenge)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, CoreError::Network(ref m) if m.contains("登录重定向次数过多")),
+            "unexpected error: {err:?}"
+        );
 
         server.abort();
     }

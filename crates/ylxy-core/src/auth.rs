@@ -317,10 +317,7 @@ pub fn is_auth_expired_response(
             return true;
         }
     }
-    if body_preview.contains("\"statusCode\":401") || body_preview.contains("\"statusCode\": 401") {
-        return true;
-    }
-    false
+    body_preview.contains("\"statusCode\":401") || body_preview.contains("\"statusCode\": 401")
 }
 
 /// Strictly check whether `page_url` is an authenticated post-login URL on an allowed campus host
@@ -421,7 +418,7 @@ pub fn rsa_encrypt_shapiro(password: &str, exp_hex: &str, mod_hex: &str) -> Core
         .ok_or_else(|| CoreError::Crypto("RSA 模数 hex 无效".into()))?;
 
     let mod_bytes_be = m.to_bytes_be();
-    let num_digits = (mod_bytes_be.len() + 1) / 2;
+    let num_digits = mod_bytes_be.len().div_ceil(2);
     if num_digits < 2 {
         return Err(CoreError::Crypto("RSA 模数长度过短".into()));
     }
@@ -429,7 +426,7 @@ pub fn rsa_encrypt_shapiro(password: &str, exp_hex: &str, mod_hex: &str) -> Core
 
     let encoded = utf8_percent_encode(password, JS_URI_COMPONENT).to_string();
     let mut bytes = encoded.into_bytes();
-    while bytes.len() % chunk_size != 0 {
+    while !bytes.len().is_multiple_of(chunk_size) {
         bytes.push(0);
     }
 
@@ -691,6 +688,7 @@ impl CasClient {
                 .to_string(),
             None => final_url.to_string(),
         };
+        let _ = validate_auth_url(&action_url)?;
 
         let captcha_data_url = if let Some(src) = fields.captcha_src {
             let cap_url = validate_redirect_hop(&final_url, &src, &self.endpoints.allowed_hosts)?;
@@ -1114,24 +1112,25 @@ impl CasClient {
             form.push(("execution", ex.clone()));
         }
 
-        let post_url = validate_campus_url(&challenge.action_url, &self.endpoints.allowed_hosts)?;
+        let post_url = validate_auth_url(&challenge.action_url)?;
         let mut resp = self.http.post(post_url.clone()).form(&form).send().await?;
         self.persist_cookies_async().await?;
 
         let mut current = post_url;
-        for _ in 0..8 {
-            if resp.status().is_redirection() {
-                let loc = resp
-                    .headers()
-                    .get(reqwest::header::LOCATION)
-                    .and_then(|v| v.to_str().ok())
-                    .ok_or_else(|| CoreError::Network("登录跳转缺少 Location".into()))?;
-                current = validate_redirect_hop(&current, loc, &self.endpoints.allowed_hosts)?;
-                resp = self.http.get(current.clone()).send().await?;
-                self.persist_cookies_async().await?;
-                continue;
+        let mut hops = 0u8;
+        while resp.status().is_redirection() {
+            if hops >= 8 {
+                return Err(CoreError::Network("登录重定向次数过多".into()));
             }
-            break;
+            hops += 1;
+            let loc = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| CoreError::Network("登录跳转缺少 Location".into()))?;
+            current = validate_redirect_hop(&current, loc, &self.endpoints.allowed_hosts)?;
+            resp = self.http.get(current.clone()).send().await?;
+            self.persist_cookies_async().await?;
         }
 
         let final_str = current.to_string();

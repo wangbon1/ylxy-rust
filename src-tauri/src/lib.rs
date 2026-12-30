@@ -1,7 +1,7 @@
 use rand::RngCore;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{Manager, State};
@@ -382,7 +382,7 @@ fn resolve_data_dir(app: &tauri::App) -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("."))
 }
 
-fn load_platform_master_key(data_dir: &PathBuf) -> Result<([u8; 32], bool, String), std::io::Error> {
+fn load_platform_master_key(data_dir: &Path) -> Result<([u8; 32], bool, String), std::io::Error> {
     #[cfg(target_os = "android")]
     {
         let _ = data_dir;
@@ -399,14 +399,14 @@ fn load_platform_master_key(data_dir: &PathBuf) -> Result<([u8; 32], bool, Strin
         let (key, reset) = ylxy_core::platform_key::load_or_create_dpapi_key(
             &data_dir.join("master.key.dpapi"),
         )
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
         Ok((key, reset, "windows_dpapi".to_string()))
     }
     #[cfg(all(not(target_os = "android"), not(windows)))]
     {
         let (key, reset) =
             ylxy_core::platform_key::load_or_create_cli_key(&data_dir.join("master.key"))
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
         Ok((key, reset, "file_0600".to_string()))
     }
 }
@@ -423,7 +423,7 @@ pub fn run() {
 
             let (master_key, wipe_sessions, key_backend) = load_platform_master_key(&data_dir)?;
             let db = Database::open(&db_path, master_key, key_backend, wipe_sessions)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
             let service = Arc::new(AppService::new(db, snapshot_path));
             app.manage(AppState { service });
             Ok(())

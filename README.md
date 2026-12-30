@@ -13,7 +13,7 @@
 
 - **轻量离线优先架构**
   - 纯 Rust 核心（`ylxy-core`）+ SQLite（`PRAGMA user_version` 事务化版本迁移）
-  - Windows `x86_64` Release 体积约 **5.26 MiB**，Android `arm64-v8a` APK 约 **9.80 MiB**
+  - Windows `x86_64` Release 体积约 **5.33 MiB**，Android `arm64-v8a` APK 约 **9.81 MiB**
   - 支持 Android 零引擎原生桌面课程表小组件（读取原子写入的本地快照，无常驻后台进程）
 - **标准 Web 会话与分模块容错**
   - 统一身份认证：`cas.yulinu.edu.cn`（HTTPS，本地 RSA 加密提交 + 用户本人输入图形验证码）

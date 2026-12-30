@@ -1,17 +1,12 @@
 use serde::{Deserialize, Serialize};
 
 /// Data provider mode: offline demo mock vs real campus web endpoints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderMode {
+    #[default]
     Mock,
     YluWeb,
-}
-
-impl Default for ProviderMode {
-    fn default() -> Self {
-        ProviderMode::Mock
-    }
 }
 
 /// Configurable campus endpoint URLs (defaults verified against public `cas.yulinu.edu.cn`).
@@ -204,18 +199,13 @@ pub struct Score {
 }
 
 /// GPA calculation scale.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GpaScale {
+    #[default]
     Standard4,
     Pku4,
     Scale5,
-}
-
-impl Default for GpaScale {
-    fn default() -> Self {
-        GpaScale::Standard4
-    }
 }
 
 /// Aggregated GPA statistics.

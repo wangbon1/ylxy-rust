@@ -74,11 +74,7 @@ pub fn calculate_gpa(
         let Some(num) = numeric else {
             continue;
         };
-        let point = if scale == GpaScale::Standard4 {
-            score_to_point(num, scale)
-        } else {
-            score_to_point(num, scale)
-        };
+        let point = score_to_point(num, scale);
         weighted_points += point * s.credit;
         weighted_scores += num * s.credit;
         total_credits += s.credit;
