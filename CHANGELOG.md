@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-30
+
+### Added
+- 升级 `scripts/version.ps1` 支持 `-Sync`、`-Check`、`-RequireAndroidGenerated`、`-CheckChangelog` 与 `-Set`，新增 `Cargo.lock`（`ylxy-core` / `ylxy-cli` / `ylxy-app`）及 Android `assets/tauri.conf.json` 版本一致性校验；根 `package.json` 新增 `version:check` 与 `version:sync` 脚本。
+- `ylxy-cli` 接入 `--version` 参数并在 `check-config` 中输出版本号；前端通过 `vite.config.ts` 从 `package.json` 动态注入 `__APP_VERSION__` 并在设置页与侧栏底部展示。
+- `scripts/build-android.ps1` 新增签后 `aapt2 dump badging` 清单校验，确保签出 APK 的 `versionName` 与 `versionCode` 严格匹配 `Cargo.toml`；`scripts/build-windows.ps1` 构建后输出 EXE 的 `ProductVersion` 与 `FileVersion`。
+
+### Changed
+- 将 `Cargo.toml` `[workspace.package] version` 确立为全仓唯一版本权威源，构建前自动同步并校验所有受管与 Android 生成文件。
+
+### Fixed
+- 修复 `src-tauri/gen/android/app/src/main/assets/tauri.conf.json` 仍残留旧版本号 `0.1.0` 的问题。
+- 移除 `src-tauri/gen/android/app/build.gradle.kts` 中缺失 `tauri.properties` 时的静默兜底值（`"1"` / `"0.1.0"`），改为快速失败并提示执行 `scripts/version.ps1 -Sync`。
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

@@ -25,6 +25,7 @@ const emit = defineEmits<{
   (e: 'error', msg: string): void
 }>()
 
+const appVersion = __APP_VERSION__
 const isAndroid = isAndroidBridgeAvailable()
 const studentId = ref(props.auth.studentId ?? '')
 const password = ref('')
@@ -394,6 +395,12 @@ onMounted(() => {
       <div class="font-bold text-sm text-[#11252C] dark:text-[#EAFBF9] flex items-center gap-2">
         <span class="w-1.5 h-4 rounded-xs -skew-x-12 bg-gradient-to-b from-[#E12885] to-[#FF66B2]" />
         <span>安全与本地诊断</span>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span>应用版本</span>
+        <span class="miku-chamfer px-2.5 py-0.5 miku-badge-teal font-semibold tabular-nums">
+          v{{ appVersion }}
+        </span>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span>密钥保护后端</span>

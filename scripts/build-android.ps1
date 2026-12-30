@@ -39,7 +39,8 @@ function Write-ArtifactInfo([string]$Label, [string]$Path) {
 
 $root = Split-Path -Parent $PSScriptRoot
 
-Invoke-Checked "version parity check" { & (Join-Path $PSScriptRoot 'version.ps1') -Check }
+Invoke-Checked "version sync" { & (Join-Path $PSScriptRoot 'version.ps1') -Sync }
+Invoke-Checked "version parity check" { & (Join-Path $PSScriptRoot 'version.ps1') -Check -RequireAndroidGenerated }
 
 # Dynamically resolve toolchain directories (no hardcoded username)
 $toolsDir = if ($env:TOOLS_DIR) { $env:TOOLS_DIR } else { Join-Path $env:USERPROFILE 'tools' }
@@ -267,6 +268,34 @@ try {
     $script:verifyOut = & $apksigner verify --print-certs $signedApk
   }
   $verifyOut | Select-Object -First 2
+
+  $aapt2 = Join-Path $bt 'aapt2.exe'
+  if (-not (Test-Path -LiteralPath $aapt2)) {
+    throw "Required tool not found: $aapt2"
+  }
+  $cargoText = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $root 'Cargo.toml')
+  if ($cargoText -notmatch '(?ms)^\[workspace\.package\].*?^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"') {
+    throw "Could not parse workspace SemVer version from Cargo.toml"
+  }
+  $expectedVer = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+  $expectedCode = ([int64]$Matches[1] * 1000000) + ([int64]$Matches[2] * 1000) + [int64]$Matches[3]
+  $badging = $null
+  Invoke-Checked "aapt2 dump badging" {
+    $script:badging = & $aapt2 dump badging $signedApk
+  }
+  $pkgLine = $badging | Where-Object { $_ -like 'package:*' } | Select-Object -First 1
+  if (-not $pkgLine -or $pkgLine -notmatch "versionCode='([^']+)'" ) {
+    throw "Could not read versionCode from APK badging: $pkgLine"
+  }
+  $apkCode = $Matches[1]
+  if ($pkgLine -notmatch "versionName='([^']+)'") {
+    throw "Could not read versionName from APK badging: $pkgLine"
+  }
+  $apkVer = $Matches[1]
+  Write-Host "APK manifest version: versionName=$apkVer, versionCode=$apkCode"
+  if ($apkVer -ne $expectedVer -or [int64]$apkCode -ne $expectedCode) {
+    throw "APK version mismatch! Expected versionName=$expectedVer, versionCode=$expectedCode; got versionName=$apkVer, versionCode=$apkCode"
+  }
 } finally {
   Remove-Item Env:YLXY_SIGN_PASS -ErrorAction SilentlyContinue
   Remove-Item -Force -LiteralPath $alignedApk -ErrorAction SilentlyContinue

@@ -1,11 +1,13 @@
 {
   "name": "ylxy-rust-workspace",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "scripts": {
     "dev:web": "pnpm --dir apps/web dev",
     "build:web": "pnpm --dir apps/web build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "version:check": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/version.ps1 -Check",
+    "version:sync": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/version.ps1 -Sync"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.2.0"

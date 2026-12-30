@@ -7,7 +7,7 @@ use ylxy_core::{
 };
 
 #[derive(Parser)]
-#[command(name = "ylxy-cli", about = "智慧榆苑 Rust 核心引擎调试工具")]
+#[command(name = "ylxy-cli", version, about = "智慧榆苑 Rust 核心引擎调试工具")]
 struct Cli {
     /// SQLite database path
     #[arg(long, default_value = "ylxy-dev.db")]
@@ -271,6 +271,7 @@ async fn main() {
         }
         Commands::CheckConfig => {
             let boot = svc.bootstrap_state().expect("读取状态失败");
+            println!("版本: {}", env!("CARGO_PKG_VERSION"));
             println!("数据库: {}", boot.db_path);
             println!("当前时间: {}", Local::now().format("%Y-%m-%d %H:%M:%S"));
             println!("模式: {:?} | 已登录: {} | Cookie 数: {}", boot.auth.mode, boot.auth.logged_in, boot.auth.cookie_count);
@@ -552,5 +553,11 @@ mod tests {
         assert!(matches!(ywtb_default.command, Commands::YwtbCatalog { live: false }));
         let ywtb_live = Cli::try_parse_from(["ylxy-cli", "ywtb-catalog", "--live"]).unwrap();
         assert!(matches!(ywtb_live.command, Commands::YwtbCatalog { live: true }));
+    }
+
+    #[test]
+    fn test_cli_version_matches_cargo_pkg_version() {
+        use clap::CommandFactory;
+        assert_eq!(Cli::command().get_version(), Some(env!("CARGO_PKG_VERSION")));
     }
 }

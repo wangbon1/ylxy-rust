@@ -58,6 +58,7 @@ if (-not (Test-Path $exePath)) {
 $exe = Get-Item $exePath
 $hash = (Get-FileHash -Algorithm SHA256 $exe.FullName).Hash
 Write-Host ("DONE: {0}" -f $exe.FullName)
+Write-Host ("  Version: ProductVersion={0}, FileVersion={1}" -f $exe.VersionInfo.ProductVersion, $exe.VersionInfo.FileVersion)
 Write-Host ("  Size:    {0} bytes ({1:N2} MiB)" -f $exe.Length, ($exe.Length / 1MB))
 Write-Host ("  Updated: {0:yyyy-MM-dd HH:mm:ss zzz}" -f $exe.LastWriteTime)
 Write-Host ("  SHA-256: {0}" -f $hash)

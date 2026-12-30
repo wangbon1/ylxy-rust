@@ -30,6 +30,7 @@ const tabs: { key: TabKey; label: string; title: string }[] = [
   { key: 'settings', label: '设置', title: '设置' },
 ]
 
+const appVersion = __APP_VERSION__
 const activeTab = ref<TabKey>('timetable')
 const portalMode = ref<'notices' | 'todos'>('notices')
 const showTodaySchedule = ref(false)
@@ -352,7 +353,7 @@ onMounted(() => {
           </span>
         </button>
         <div class="flex items-center justify-between px-1.5 text-[11px] text-[#3B5B64] dark:text-[#9CC7CC]">
-          <span>离线优先</span>
+          <span class="tabular-nums">离线优先 · v{{ appVersion }}</span>
           <span class="inline-flex items-center gap-1">
             <MikuIcons name="shield" class-name="w-3.5 h-3.5 text-[#0A6363] dark:text-[#7AF2E8]" />
             <span>{{ state ? formatKeyBackend(state.auth.keyBackend) : '密钥保护' }}</span>

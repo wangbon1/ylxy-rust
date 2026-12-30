@@ -21,8 +21,10 @@ android {
         applicationId = "com.ylxy.rust"
         minSdk = 24
         targetSdk = 35
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "0.1.0")
+        versionCode = (tauriProperties.getProperty("tauri.android.versionCode")
+            ?: error("Missing tauri.android.versionCode in tauri.properties. Run scripts/version.ps1 -Sync")).toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName")
+            ?: error("Missing tauri.android.versionName in tauri.properties. Run scripts/version.ps1 -Sync")
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
