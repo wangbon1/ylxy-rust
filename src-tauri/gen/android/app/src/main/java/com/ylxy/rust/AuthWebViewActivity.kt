@@ -1,0 +1,259 @@
+package com.ylxy.rust
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+
+/**
+ * Clean fallback WebView for manual CAS login / captcha verification.
+ * Strictly validates scheme, exact host, and post-login path (prevents query-string spoofing).
+ *
+ * Two-stage session capture:
+ * 1. Capture `newportal.yulinu.edu.cn` cookies after CAS login completes.
+ * 2. Reuse the same WebView (sharing BoringSSL + CAS TGC) to visit `jwxt.yulinu.edu.cn/sso/lyiotlogin`
+ *    and capture `/jwglxt/` cookies (with a 6s timeout so login never hangs).
+ */
+class AuthWebViewActivity : AppCompatActivity() {
+
+    private lateinit var webView: WebView
+    private lateinit var titleView: TextView
+    private var completed = false
+    private var portalCaptured = false
+    private var portalUrl = ""
+    private var portalCookies = ""
+    private val handler = Handler(Looper.getMainLooper())
+    private var jwxtTimeoutRunnable: Runnable? = null
+
+    private val loginUrl = "https://cas.yulinu.edu.cn/lyuapServer/login?service=http://newportal.yulinu.edu.cn:4106"
+    private val jwxtSsoUrl = "http://jwxt.yulinu.edu.cn/sso/lyiotlogin"
+    private val trustedPortalHosts = setOf("newportal.yulinu.edu.cn", "jwc.yulinu.edu.cn", "ydxy.ly-sky.com")
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.WHITE)
+        }
+
+        val barPadH = dp(12)
+        val barPadV = dp(10)
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0B1D26"))
+            setPadding(barPadH, barPadV, barPadH, barPadV)
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val sys = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            bar.setPadding(
+                barPadH + sys.left,
+                barPadV + sys.top,
+                barPadH + sys.right,
+                barPadV
+            )
+            v.setPadding(0, 0, 0, sys.bottom)
+            insets
+        }
+
+        val cancelBtn = TextView(this).apply {
+            text = "取消"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(dp(4), dp(4), dp(12), dp(4))
+            setOnClickListener { finish() }
+        }
+
+        titleView = TextView(this).apply {
+            text = "请本人完成榆林大学统一身份认证"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val doneBtn = TextView(this).apply {
+            text = "验证完成"
+            textSize = 14f
+            setTextColor(Color.parseColor("#7AF2E8"))
+            setPadding(dp(12), dp(4), dp(4), dp(4))
+            setOnClickListener {
+                val cur = webView.url ?: ""
+                if (portalCaptured && isVerifiedJwxtPostLogin(cur)) {
+                    captureJwxtAndFinish(cur)
+                } else if (!portalCaptured && isVerifiedPostLogin(cur)) {
+                    capturePortalAndStartJwxt(cur)
+                } else if (portalCaptured) {
+                    Toast.makeText(this@AuthWebViewActivity, "正在同步正方教务会话，请稍候...", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@AuthWebViewActivity, "尚未进入校内门户，请先完成登录", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        bar.addView(cancelBtn)
+        bar.addView(titleView)
+        bar.addView(doneBtn)
+
+        webView = WebView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    if (url == null || completed) return
+                    if (!portalCaptured && isVerifiedPostLogin(url)) {
+                        capturePortalAndStartJwxt(url)
+                    } else if (portalCaptured && isVerifiedJwxtPostLogin(url)) {
+                        captureJwxtAndFinish(url)
+                    }
+                }
+
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val uri = request?.url ?: return true
+                    val scheme = uri.scheme?.lowercase() ?: return true
+                    return scheme != "http" && scheme != "https"
+                }
+            }
+        }
+
+        root.addView(bar)
+        root.addView(webView)
+        setContentView(root)
+        ViewCompat.requestApplyInsets(root)
+        webView.loadUrl(loginUrl)
+    }
+
+    private fun isVerifiedPostLogin(rawUrl: String): Boolean {
+        val uri = try { Uri.parse(rawUrl) } catch (_: Exception) { return false }
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        if (!uri.userInfo.isNullOrEmpty()) return false
+        val host = uri.host?.lowercase() ?: return false
+        val path = (uri.path ?: "").lowercase()
+        val hostMatched = trustedPortalHosts.any { host == it || host.endsWith(".$it") }
+        val isLoginPath = path.contains("/lyuapserver/login") || path.contains("/cas/login") || path.endsWith("/login")
+        return hostMatched && !isLoginPath
+    }
+
+    private fun isVerifiedJwxtPostLogin(rawUrl: String): Boolean {
+        val uri = try { Uri.parse(rawUrl) } catch (_: Exception) { return false }
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        if (!uri.userInfo.isNullOrEmpty()) return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host != "jwxt.yulinu.edu.cn") return false
+        val path = (uri.path ?: "").lowercase()
+        if (!path.startsWith("/jwglxt/")) return false
+        return !path.contains("login_slogin") && !path.contains("/login") && !path.contains("/sso/lyiotlogin")
+    }
+
+    private fun mergeCookies(vararg headers: String?): String {
+        val map = LinkedHashMap<String, String>()
+        for (header in headers) {
+            if (header.isNullOrBlank()) continue
+            for (part in header.split(';')) {
+                val trimmed = part.trim()
+                if (trimmed.isEmpty()) continue
+                val eq = trimmed.indexOf('=')
+                if (eq <= 0) continue
+                val name = trimmed.substring(0, eq).trim()
+                val value = trimmed.substring(eq + 1).trim()
+                if (name.isNotEmpty()) {
+                    map[name] = value
+                }
+            }
+        }
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun capturePortalAndStartJwxt(pageUrl: String) {
+        if (completed || portalCaptured) return
+        portalCaptured = true
+        portalUrl = pageUrl
+        val cm = CookieManager.getInstance()
+        cm.flush()
+        portalCookies = mergeCookies(
+            cm.getCookie(pageUrl),
+            cm.getCookie("http://newportal.yulinu.edu.cn:4106/")
+        )
+        titleView.text = "正在同步正方教务会话..."
+        val timeout = Runnable {
+            finishWithBundle("", "")
+        }
+        jwxtTimeoutRunnable = timeout
+        handler.postDelayed(timeout, 6000L)
+        webView.loadUrl(jwxtSsoUrl)
+    }
+
+    private fun captureJwxtAndFinish(jwxtPageUrl: String) {
+        if (completed) return
+        jwxtTimeoutRunnable?.let { handler.removeCallbacks(it) }
+        jwxtTimeoutRunnable = null
+        val cm = CookieManager.getInstance()
+        cm.flush()
+        val mergedJwxt = mergeCookies(
+            cm.getCookie(jwxtPageUrl),
+            cm.getCookie("http://jwxt.yulinu.edu.cn/jwglxt/"),
+            cm.getCookie("http://jwxt.yulinu.edu.cn/")
+        )
+        finishWithBundle(jwxtPageUrl, mergedJwxt)
+    }
+
+    private fun finishWithBundle(jwxtUrl: String, jwxtCookieHeader: String) {
+        if (completed) return
+        completed = true
+        jwxtTimeoutRunnable?.let { handler.removeCallbacks(it) }
+        jwxtTimeoutRunnable = null
+        val data = Intent().apply {
+            putExtra(RESULT_PAGE_URL, portalUrl)
+            putExtra(RESULT_COOKIE_HEADER, portalCookies)
+            putExtra(RESULT_JWXT_URL, jwxtUrl)
+            putExtra(RESULT_JWXT_COOKIE_HEADER, jwxtCookieHeader)
+        }
+        setResult(Activity.RESULT_OK, data)
+        finish()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    override fun onDestroy() {
+        jwxtTimeoutRunnable?.let { handler.removeCallbacks(it) }
+        jwxtTimeoutRunnable = null
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val RESULT_PAGE_URL = "result_page_url"
+        const val RESULT_COOKIE_HEADER = "result_cookie_header"
+        const val RESULT_JWXT_URL = "result_jwxt_url"
+        const val RESULT_JWXT_COOKIE_HEADER = "result_jwxt_cookie_header"
+    }
+}

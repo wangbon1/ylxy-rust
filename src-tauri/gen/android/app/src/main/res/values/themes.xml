@@ -1,0 +1,11 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme (Miku crystal prism accent). -->
+    <style name="Theme.ylxy_app" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#0E7C7B</item>
+        <item name="colorPrimaryVariant">#0A6363</item>
+        <item name="colorSecondary">#E12885</item>
+        <item name="android:statusBarColor">#EAFBF9</item>
+        <item name="android:navigationBarColor">#EAFBF9</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

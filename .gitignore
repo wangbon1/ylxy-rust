@@ -1,0 +1,48 @@
+# Rust & Cargo
+target/
+
+# Node & Frontend
+node_modules/
+apps/web/dist/
+.pnpm-store/
+
+# Android Gradle & generated machine-specific files
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/build/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/app/src/main/jniLibs/
+src-tauri/gen/android/local.properties
+src-tauri/gen/android/tauri.settings.gradle
+*.hprof
+
+# Compiled binaries, APKs, and signatures
+*.apk
+*.apk.idsig
+*.aab
+*.exe
+*.dll
+*.so
+*.pdb
+
+# Keys, secrets, local caches, and packet captures
+*.keystore
+*.jks
+*.dpapi
+*.key
+*.pem
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.har
+.env
+.env.*
+widget_timetable.json
+
+# OS & Editor noise
+.DS_Store
+Thumbs.db
+*.log
+.vscode/*
+!.vscode/extensions.json
+.idea/

@@ -1,0 +1,659 @@
+use chrono::{Local, Utc};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+
+use crate::auth::{
+    host_matches_any, sanitize_allowed_hosts, validate_auth_url, validate_campus_url, CasClient,
+    BUILTIN_CAMPUS_HOSTS,
+};
+use crate::db::Database;
+use crate::error::{CoreError, CoreResult};
+use crate::gpa::calculate_gpa;
+use crate::models::{
+    default_section_times, AuthStatus, BootstrapState, CasChallenge, EndpointConfig, Exam,
+    GpaScale, GpaSummary, LightApp, NotificationItem, ProviderMode, Score, SyncReport,
+    TimetableData, TodoItem, WebCookieItem,
+};
+use crate::providers::mock::MockProvider;
+use crate::providers::ylu_web::YluWebProvider;
+use crate::providers::{CampusProvider, ModuleFetch};
+use crate::schedule::{current_week_for_term, export_exams_to_ics};
+
+/// High-level application service owning a persistent `CasClient` connection pool,
+/// non-blocking `spawn_blocking` SQLite access, and atomic SWR transactions.
+#[derive(Clone)]
+pub struct AppService {
+    db: Database,
+    widget_snapshot_path: PathBuf,
+    cas_client: Arc<RwLock<Option<Arc<CasClient>>>>,
+    pending_challenge: Arc<RwLock<Option<CasChallenge>>>,
+}
+
+impl AppService {
+    pub fn new(db: Database, widget_snapshot_path: PathBuf) -> Self {
+        Self {
+            db,
+            widget_snapshot_path,
+            cas_client: Arc::new(RwLock::new(None)),
+            pending_challenge: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    pub fn db(&self) -> &Database {
+        &self.db
+    }
+
+    pub fn widget_snapshot_path(&self) -> &PathBuf {
+        &self.widget_snapshot_path
+    }
+
+    /// Reuse the persistent `CasClient` connection pool & live `CookieStore`.
+    fn get_or_init_cas_client(&self) -> CoreResult<Arc<CasClient>> {
+        if let Ok(guard) = self.cas_client.read() {
+            if let Some(c) = guard.as_ref() {
+                return Ok(c.clone());
+            }
+        }
+        let cfg = self.db.get_endpoint_config()?;
+        let fresh = Arc::new(CasClient::new(self.db.clone(), cfg)?);
+        if let Ok(mut guard) = self.cas_client.write() {
+            *guard = Some(fresh.clone());
+        }
+        Ok(fresh)
+    }
+
+    /// Reuse the persistent `CasClient` connection pool & live `CookieStore` (async, non-blocking init).
+    async fn get_or_init_cas_client_async(&self) -> CoreResult<Arc<CasClient>> {
+        if let Ok(guard) = self.cas_client.read() {
+            if let Some(c) = guard.as_ref() {
+                return Ok(c.clone());
+            }
+        }
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || svc.get_or_init_cas_client())
+            .await
+            .map_err(|e| CoreError::Storage(e.to_string()))?
+    }
+
+    fn reset_cas_client(&self) {
+        if let Ok(mut guard) = self.cas_client.write() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = self.pending_challenge.write() {
+            *guard = None;
+        }
+    }
+
+    fn active_provider(&self) -> CoreResult<(ProviderMode, Box<dyn CampusProvider>)> {
+        let mode = self.db.get_provider_mode()?;
+        let provider: Box<dyn CampusProvider> = match mode {
+            ProviderMode::Mock => Box::new(MockProvider),
+            ProviderMode::YluWeb => Box::new(YluWebProvider::new(self.get_or_init_cas_client()?)),
+        };
+        Ok((mode, provider))
+    }
+
+    pub fn bootstrap_state(&self) -> CoreResult<BootstrapState> {
+        let timetable = self.get_timetable(None)?;
+        let scores = self.db.list_scores(None)?;
+        let gpa = calculate_gpa(&scores, GpaScale::Standard4, &HashSet::new());
+        let exams = self.db.list_exams()?;
+        let notifications = self.db.list_notifications()?;
+        let todos = self.db.list_todos()?;
+        let light_apps = self.db.list_light_apps()?;
+        let endpoints = self.db.get_endpoint_config()?;
+        let auth = self.get_auth_status()?;
+        let widget_updated_at = self
+            .db
+            .get_meta("widget_updated_at")?
+            .and_then(|s| s.parse::<i64>().ok());
+        let module_statuses = self.db.list_module_sync_states()?;
+
+        Ok(BootstrapState {
+            auth,
+            endpoints,
+            timetable,
+            scores,
+            gpa,
+            exams,
+            notifications,
+            todos,
+            light_apps,
+            widget_snapshot_path: Some(self.widget_snapshot_path.to_string_lossy().to_string()),
+            widget_updated_at,
+            db_path: self.db.path().to_string_lossy().to_string(),
+            module_statuses,
+        })
+    }
+
+    pub fn get_auth_status(&self) -> CoreResult<AuthStatus> {
+        let mode = self.db.get_provider_mode()?;
+        let (student_id, display_name) = self.db.get_student_profile()?;
+        let cookie_count = self.db.cookie_count()?;
+        let logged_in_flag = self.db.get_meta("logged_in")?.as_deref() == Some("1");
+        let logged_in = match mode {
+            ProviderMode::Mock => logged_in_flag || self.db.get_last_sync_at()?.is_some(),
+            ProviderMode::YluWeb => logged_in_flag && cookie_count > 0,
+        };
+        let last_sync_at = self.db.get_last_sync_at()?;
+        Ok(AuthStatus {
+            logged_in,
+            student_id,
+            display_name,
+            mode,
+            cookie_count,
+            last_sync_at,
+            key_backend: self.db.key_backend().to_string(),
+        })
+    }
+
+    /// Fault-tolerant atomic SWR synchronization:
+    /// 1) Fetches all 6 modules independently over network (no DB lock held).
+    /// 2) Successful modules commit together in a single SQLite transaction;
+    ///    failed / unsupported modules preserve cached rows and record their status.
+    /// 3) Only returns `Err` when all non-unsupported modules fail.
+    pub async fn sync_all(&self) -> CoreResult<SyncReport> {
+        let svc_clone = self.clone();
+        let (mode, provider) = tokio::task::spawn_blocking(move || svc_clone.active_provider())
+            .await
+            .map_err(|e| CoreError::Storage(e.to_string()))??;
+
+        let fmt_err = |e: &CoreError| -> String {
+            match e {
+                CoreError::AuthExpired => {
+                    "会话已过期，请在设置中重新点击网页认证或 CAS 登录".to_string()
+                }
+                _ => e.to_string(),
+            }
+        };
+
+        let mut module_outcomes: Vec<(&'static str, &'static str, String)> = Vec::with_capacity(6);
+        let mut first_error: Option<CoreError> = None;
+        let mut ok_count = 0usize;
+
+        let timetable = match provider.fetch_timetable().await {
+            Ok(data) => {
+                ok_count += 1;
+                module_outcomes.push(("timetable", "ok", String::new()));
+                Some(data)
+            }
+            Err(e) => {
+                module_outcomes.push(("timetable", "error", fmt_err(&e)));
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+                None
+            }
+        };
+
+        let scores = match provider.fetch_scores().await {
+            Ok(ModuleFetch::Data(data)) => {
+                ok_count += 1;
+                module_outcomes.push(("scores", "ok", String::new()));
+                Some(data)
+            }
+            Ok(ModuleFetch::Unsupported(reason)) => {
+                module_outcomes.push(("scores", "unsupported", reason));
+                None
+            }
+            Err(e) => {
+                module_outcomes.push(("scores", "error", fmt_err(&e)));
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+                None
+            }
+        };
+
+        let exams = match provider.fetch_exams().await {
+            Ok(ModuleFetch::Data(data)) => {
+                ok_count += 1;
+                module_outcomes.push(("exams", "ok", String::new()));
+                Some(data)
+            }
+            Ok(ModuleFetch::Unsupported(reason)) => {
+                module_outcomes.push(("exams", "unsupported", reason));
+                None
+            }
+            Err(e) => {
+                module_outcomes.push(("exams", "error", fmt_err(&e)));
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+                None
+            }
+        };
+
+        let notifications = match provider.fetch_notifications().await {
+            Ok(data) => {
+                ok_count += 1;
+                module_outcomes.push(("notifications", "ok", String::new()));
+                Some(data)
+            }
+            Err(e) => {
+                module_outcomes.push(("notifications", "error", fmt_err(&e)));
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+                None
+            }
+        };
+
+        let todos = match provider.fetch_todos().await {
+            Ok(data) => {
+                ok_count += 1;
+                module_outcomes.push(("todos", "ok", String::new()));
+                Some(data)
+            }
+            Err(e) => {
+                module_outcomes.push(("todos", "error", fmt_err(&e)));
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+                None
+            }
+        };
+
+        let light_apps = match provider.fetch_light_apps().await {
+            Ok(data) => {
+                ok_count += 1;
+                module_outcomes.push(("light_apps", "ok", String::new()));
+                Some(data)
+            }
+            Err(e) => {
+                module_outcomes.push(("light_apps", "error", fmt_err(&e)));
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+                None
+            }
+        };
+
+        let courses_count = timetable.as_ref().map(|(_, c)| c.len()).unwrap_or(0);
+        let scores_count = scores.as_ref().map(|v| v.len()).unwrap_or(0);
+        let exams_count = exams.as_ref().map(|v| v.len()).unwrap_or(0);
+        let notifications_count = notifications.as_ref().map(|v| v.len()).unwrap_or(0);
+        let todos_count = todos.as_ref().map(|v| v.len()).unwrap_or(0);
+        let light_apps_count = light_apps.as_ref().map(|v| v.len()).unwrap_or(0);
+        let has_timetable = timetable.is_some();
+        let now = Utc::now().timestamp();
+        let mode_str = match mode {
+            ProviderMode::Mock => "mock",
+            ProviderMode::YluWeb => "ylu_web",
+        };
+
+        let db = self.db.clone();
+        let snap = self.widget_snapshot_path.clone();
+        let (new_scores_count, widget_snapshot_updated, module_statuses) =
+            tokio::task::spawn_blocking(move || -> CoreResult<_> {
+                let outcome_refs: Vec<(&str, &str, &str)> = module_outcomes
+                    .iter()
+                    .map(|(m, s, msg)| (*m, *s, msg.as_str()))
+                    .collect();
+                let tt_ref = timetable
+                    .as_ref()
+                    .map(|(t, c)| (t.as_slice(), c.as_slice()));
+                let new_count = db.apply_partial_sync_tx(
+                    tt_ref,
+                    scores.as_deref(),
+                    exams.as_deref(),
+                    notifications.as_deref(),
+                    todos.as_deref(),
+                    light_apps.as_deref(),
+                    &outcome_refs,
+                    Some(mode_str),
+                    now,
+                )?;
+                if mode == ProviderMode::Mock && ok_count > 0 && db.get_meta("student_id")?.is_none() {
+                    db.set_student_profile(Some("2023041018"), Some("榆苑体验账号"))?;
+                    db.set_meta("logged_in", "1")?;
+                }
+                let updated = if has_timetable {
+                    db.write_widget_timetable_snapshot(&snap).is_ok()
+                } else {
+                    false
+                };
+                let statuses = db.list_module_sync_states()?;
+                Ok((new_count, updated, statuses))
+            })
+            .await
+            .map_err(|e| CoreError::Storage(e.to_string()))??;
+
+        if ok_count == 0 {
+            if let Some(err) = first_error {
+                return Err(err);
+            }
+        }
+
+        Ok(SyncReport {
+            synced_at: now,
+            mode,
+            courses_count,
+            scores_count,
+            new_scores_count,
+            exams_count,
+            notifications_count,
+            todos_count,
+            light_apps_count,
+            widget_snapshot_updated,
+            module_statuses,
+        })
+    }
+
+    /// Fetch live CAS challenge (hidden `lt`, `execution`, RSA key, and `captcha.jsp` image).
+    pub async fn fetch_cas_challenge(&self) -> CoreResult<CasChallenge> {
+        let cas = self.get_or_init_cas_client_async().await?;
+        let challenge = cas.fetch_cas_challenge().await?;
+        if let Ok(mut guard) = self.pending_challenge.write() {
+            *guard = Some(challenge.clone());
+        }
+        Ok(challenge)
+    }
+
+    /// Log in via Mock or live Yulin University CAS (RSA + user-entered captcha).
+    pub async fn login(
+        &self,
+        student_id: &str,
+        password: &str,
+        captcha: Option<&str>,
+    ) -> CoreResult<AuthStatus> {
+        let db_mode = self.db.clone();
+        let mode = tokio::task::spawn_blocking(move || db_mode.get_provider_mode())
+            .await
+            .map_err(|e| CoreError::Storage(e.to_string()))??;
+        match mode {
+            ProviderMode::Mock => {
+                let id = if student_id.trim().is_empty() {
+                    "2023041018"
+                } else {
+                    student_id.trim()
+                };
+                let db = self.db.clone();
+                let id_owned = id.to_string();
+                let svc = self.clone();
+                tokio::task::spawn_blocking(move || -> CoreResult<AuthStatus> {
+                    db.set_student_profile(Some(&id_owned), Some(&format!("榆苑同学 ({id_owned})")))?;
+                    db.set_meta("logged_in", "1")?;
+                    svc.get_auth_status()
+                })
+                .await
+                .map_err(|e| CoreError::Storage(e.to_string()))?
+            }
+            ProviderMode::YluWeb => {
+                let cas = self.get_or_init_cas_client_async().await?;
+                let challenge = match self
+                    .pending_challenge
+                    .read()
+                    .ok()
+                    .and_then(|g| g.clone())
+                {
+                    Some(c) => c,
+                    None => self.fetch_cas_challenge().await?,
+                };
+                let user_ctx = cas
+                    .login_cas(student_id, password, captcha, &challenge)
+                    .await?;
+                // Clear consumed challenge
+                if let Ok(mut guard) = self.pending_challenge.write() {
+                    *guard = None;
+                }
+                let db = self.db.clone();
+                let svc = self.clone();
+                tokio::task::spawn_blocking(move || -> CoreResult<AuthStatus> {
+                    db.set_student_profile(Some(&user_ctx.user_id), Some(&user_ctx.display_name))?;
+                    db.set_meta("portal_user_id", &user_ctx.user_id)?;
+                    db.set_meta("portal_org_id", &user_ctx.org_id)?;
+                    db.set_meta("logged_in", "1")?;
+                    svc.get_auth_status()
+                })
+                .await
+                .map_err(|e| CoreError::Storage(e.to_string()))?
+            }
+        }
+    }
+
+    /// Import cookies from manual Auth WebView, then **verify** the session against the portal
+    /// before marking `logged_in = 1`.
+    pub async fn import_webview_cookies(
+        &self,
+        page_url: &str,
+        cookie_header: &str,
+    ) -> CoreResult<AuthStatus> {
+        self.import_webview_auth_bundle(page_url, cookie_header, None, None)
+            .await
+    }
+
+    /// Import portal cookies and optional JWXT cookies captured in the two-stage Auth WebView,
+    /// then verify the portal session before marking `logged_in = 1`.
+    /// JWXT cookie import failure never blocks portal authentication.
+    pub async fn import_webview_auth_bundle(
+        &self,
+        page_url: &str,
+        cookie_header: &str,
+        jwxt_url: Option<&str>,
+        jwxt_cookie_header: Option<&str>,
+    ) -> CoreResult<AuthStatus> {
+        let cas = self.get_or_init_cas_client_async().await?;
+        let page_url_owned = page_url.to_string();
+        let cookie_header_owned = cookie_header.to_string();
+        let jwxt_url_owned = jwxt_url
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let jwxt_cookie_owned = jwxt_cookie_header
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let cas_for_import = cas.clone();
+        let db_mode = self.db.clone();
+        let (imported, mode) = tokio::task::spawn_blocking(move || -> CoreResult<_> {
+            let count = cas_for_import.import_cookie_header(&page_url_owned, &cookie_header_owned)?;
+            if let (Some(ju), Some(jc)) = (jwxt_url_owned.as_deref(), jwxt_cookie_owned.as_deref())
+            {
+                let _ = cas_for_import.import_cookie_header(ju, jc);
+            }
+            let mode = db_mode.get_provider_mode()?;
+            Ok((count, mode))
+        })
+        .await
+        .map_err(|e| CoreError::Storage(e.to_string()))??;
+
+        if imported == 0 {
+            return Err(CoreError::InvalidInput("未捕获到有效会话 Cookie".into()));
+        }
+
+        let user_ctx = match mode {
+            ProviderMode::YluWeb => cas.verify_portal_session().await?,
+            ProviderMode::Mock => None,
+        };
+        if mode == ProviderMode::YluWeb && user_ctx.is_none() {
+            let db = self.db.clone();
+            let _ = tokio::task::spawn_blocking(move || db.set_meta("logged_in", "0")).await;
+            return Err(CoreError::AuthExpired);
+        }
+
+        let db = self.db.clone();
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || -> CoreResult<AuthStatus> {
+            if let Some(ctx) = user_ctx {
+                db.set_student_profile(Some(&ctx.user_id), Some(&ctx.display_name))?;
+                db.set_meta("portal_user_id", &ctx.user_id)?;
+                db.set_meta("portal_org_id", &ctx.org_id)?;
+            }
+            db.set_meta("logged_in", "1")?;
+            svc.get_auth_status()
+        })
+        .await
+        .map_err(|e| CoreError::Storage(e.to_string()))?
+    }
+
+    pub fn logout(&self) -> CoreResult<AuthStatus> {
+        self.db.clear_session()?;
+        self.reset_cas_client();
+        self.get_auth_status()
+    }
+
+    pub fn set_provider_mode(&self, mode: ProviderMode) -> CoreResult<AuthStatus> {
+        self.db.set_provider_mode(mode)?;
+        self.reset_cas_client();
+        self.get_auth_status()
+    }
+
+    pub fn update_endpoint_config(&self, mut cfg: EndpointConfig) -> CoreResult<EndpointConfig> {
+        cfg.allowed_hosts = sanitize_allowed_hosts(&cfg.allowed_hosts)?;
+        let builtin_hosts: Vec<String> = BUILTIN_CAMPUS_HOSTS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        validate_auth_url(&cfg.cas_login_url)?;
+        validate_campus_url(&cfg.portal_base, &builtin_hosts)?;
+        validate_campus_url(&cfg.campus_base, &builtin_hosts)?;
+        if let Some(prefix) = &cfg.webvpn_prefix {
+            let trimmed = prefix.trim();
+            if !trimmed.is_empty() {
+                let parsed = url::Url::parse(trimmed)
+                    .map_err(|e| CoreError::DisallowedUrl(format!("WebVPN 前缀 URL 无效: {e}")))?;
+                if parsed.scheme() != "https" {
+                    return Err(CoreError::DisallowedUrl("WebVPN 前缀必须使用 HTTPS".into()));
+                }
+                if !parsed.username().is_empty() || parsed.password().is_some() {
+                    return Err(CoreError::DisallowedUrl("WebVPN 前缀拒绝包含 userinfo".into()));
+                }
+                let host = parsed
+                    .host_str()
+                    .ok_or_else(|| CoreError::DisallowedUrl("WebVPN 前缀缺少主机名".into()))?;
+                if !host_matches_any(host, &["yulinu.edu.cn"]) {
+                    return Err(CoreError::DisallowedUrl(format!(
+                        "WebVPN 主机 {host} 必须属于 yulinu.edu.cn"
+                    )));
+                }
+            }
+        }
+        self.db.set_endpoint_config(&cfg)?;
+        self.reset_cas_client();
+        Ok(cfg)
+    }
+
+    pub fn get_timetable(&self, term_id: Option<&str>) -> CoreResult<TimetableData> {
+        let terms = self.db.list_terms()?;
+        let term = match term_id {
+            Some(tid) => terms.iter().find(|t| t.term_id == tid).cloned(),
+            None => terms
+                .iter()
+                .find(|t| t.is_current)
+                .cloned()
+                .or_else(|| terms.first().cloned()),
+        };
+        let courses = match &term {
+            Some(t) => self.db.list_courses(Some(&t.term_id))?,
+            None => Vec::new(),
+        };
+        let today = Local::now().date_naive();
+        let current_week = term
+            .as_ref()
+            .map(|t| current_week_for_term(t, today))
+            .unwrap_or(1);
+
+        let section_times = self
+            .db
+            .get_meta("section_times_json")?
+            .and_then(|s| serde_json::from_str::<Vec<crate::models::SectionTime>>(&s).ok())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(default_section_times);
+
+        Ok(TimetableData {
+            term,
+            terms,
+            current_week,
+            courses,
+            section_times,
+        })
+    }
+
+    pub fn get_scores(&self, term_id: Option<&str>) -> CoreResult<Vec<Score>> {
+        self.db.list_scores(term_id)
+    }
+
+    pub fn mark_scores_seen(&self) -> CoreResult<()> {
+        self.db.mark_scores_seen()
+    }
+
+    pub fn calculate_gpa(
+        &self,
+        term_id: Option<&str>,
+        scale: GpaScale,
+        excluded_ids: &[String],
+    ) -> CoreResult<GpaSummary> {
+        let scores = self.db.list_scores(term_id)?;
+        let excluded: HashSet<String> = excluded_ids.iter().cloned().collect();
+        Ok(calculate_gpa(&scores, scale, &excluded))
+    }
+
+    pub fn get_exams(&self) -> CoreResult<Vec<Exam>> {
+        self.db.list_exams()
+    }
+
+    pub fn export_exams_ics(&self) -> CoreResult<String> {
+        let exams = self.db.list_exams()?;
+        Ok(export_exams_to_ics(&exams))
+    }
+
+    pub fn get_notifications(&self) -> CoreResult<Vec<NotificationItem>> {
+        self.db.list_notifications()
+    }
+
+    pub fn mark_notification_read(&self, id: &str, is_read: bool) -> CoreResult<()> {
+        self.db.mark_notification_read(id, is_read)
+    }
+
+    pub fn get_todos(&self) -> CoreResult<Vec<TodoItem>> {
+        self.db.list_todos()
+    }
+
+    pub fn toggle_todo(&self, id: &str, completed: bool) -> CoreResult<()> {
+        self.db.toggle_todo(id, completed)
+    }
+
+    pub fn get_light_apps(&self) -> CoreResult<Vec<LightApp>> {
+        self.db.list_light_apps()
+    }
+
+    pub fn toggle_light_app_pin(&self, id: &str, pinned: bool) -> CoreResult<()> {
+        self.db.toggle_light_app_pin(id, pinned)
+    }
+
+    /// Resolve a registered light-app or notification URL strictly from SQLite,
+    /// validate it against the campus allowlist, and return matching cookies for **native** use only.
+    pub fn resolve_launch_target(
+        &self,
+        app_id: Option<&str>,
+        notification_id: Option<&str>,
+    ) -> CoreResult<(String, String, Vec<WebCookieItem>, Vec<String>)> {
+        let cfg = self.db.get_endpoint_config()?;
+        let (title, raw_url) = if let Some(id) = app_id {
+            let app = self
+                .db
+                .find_light_app(id)?
+                .ok_or_else(|| CoreError::InvalidInput("未找到指定的轻应用".into()))?;
+            (app.title, app.url)
+        } else if let Some(id) = notification_id {
+            let notice = self
+                .db
+                .find_notification(id)?
+                .ok_or_else(|| CoreError::InvalidInput("未找到指定的通知".into()))?;
+            (notice.title, notice.url)
+        } else {
+            return Err(CoreError::InvalidInput("缺少应用或通知 ID".into()));
+        };
+
+        let validated = validate_campus_url(&raw_url, &cfg.allowed_hosts)?;
+        let cas = self.get_or_init_cas_client()?;
+        let cookies = cas.cookies_for_url(validated.as_str())?;
+        Ok((validated.to_string(), title, cookies, cfg.allowed_hosts))
+    }
+
+    pub fn clear_cache(&self) -> CoreResult<()> {
+        self.db.clear_cache()?;
+        let _ = std::fs::remove_file(&self.widget_snapshot_path);
+        Ok(())
+    }
+}

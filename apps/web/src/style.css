@@ -1,0 +1,470 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --miku-primary: #39c5bb;
+  --miku-deep: #0a6363;
+  --miku-deep-hover: #0d7a79;
+  --miku-mint: #7af2e8;
+  --miku-pink: #e12885;
+  --miku-pink-text: #a61458;
+  --miku-ink: #11252c;
+  --miku-muted: #3b5b64;
+  --miku-glass-chrome: rgba(246, 254, 253, 0.72);
+  --miku-glass-panel: rgba(248, 254, 253, 0.76);
+  --miku-glass-tile: rgba(255, 255, 255, 0.78);
+  --miku-glass-border: rgba(255, 255, 255, 0.88);
+  --miku-glass-border-teal: rgba(57, 197, 187, 0.34);
+  --miku-glass-shadow: 0 16px 36px -14px rgba(10, 99, 99, 0.22);
+}
+
+.dark {
+  --miku-deep: #7af2e8;
+  --miku-pink-text: #ff99c8;
+  --miku-ink: #eafbf9;
+  --miku-muted: #9cc7cc;
+  --miku-glass-chrome: rgba(8, 22, 32, 0.76);
+  --miku-glass-panel: rgba(10, 24, 35, 0.72);
+  --miku-glass-tile: rgba(14, 33, 46, 0.78);
+  --miku-glass-border: rgba(122, 242, 232, 0.24);
+  --miku-glass-border-teal: rgba(122, 242, 232, 0.34);
+  --miku-glass-shadow: 0 20px 42px -14px rgba(0, 0, 0, 0.62);
+}
+
+@layer base {
+  html,
+  body,
+  #app {
+    min-height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    color: var(--miku-ink);
+  }
+
+  /* Subtle custom scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(57, 197, 187, 0.38);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(10, 99, 99, 0.62);
+  }
+
+  /* Keyboard focus visibility */
+  button:focus-visible,
+  input:focus-visible {
+    outline: 2px solid #0e7c7b;
+    outline-offset: 2px;
+  }
+  .dark button:focus-visible,
+  .dark input:focus-visible {
+    outline-color: #7af2e8;
+  }
+}
+
+@layer components {
+  .safe-top {
+    padding-top: max(env(safe-area-inset-top, 0px), var(--safe-top, 0px));
+  }
+  .safe-bottom {
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px));
+  }
+  .mobile-dock-offset {
+    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)) + 12px);
+  }
+  .mobile-main-pad {
+    padding-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)) + 104px);
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Fullscreen fixed anime wallpaper canvas with subtle protective veil */
+  .miku-canvas {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+    background: linear-gradient(145deg, #eafbf9 0%, #d5f3f7 52%, #f4ecf9 100%);
+  }
+  .dark .miku-canvas {
+    background: linear-gradient(145deg, #07141e 0%, #0c2330 56%, #16162b 100%);
+  }
+
+  .miku-canvas-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: right bottom;
+    opacity: 0.94;
+    transition: opacity 0.45s ease;
+  }
+  .dark .miku-canvas-img {
+    opacity: 0.9;
+  }
+
+  /* Calm top-left reading veil while keeping bottom-right Miku crisp & luminous */
+  .miku-canvas-veil {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(circle at 14% 12%, rgba(255, 255, 255, 0.52) 0%, rgba(240, 253, 251, 0.16) 54%, rgba(232, 252, 250, 0.04) 100%),
+      linear-gradient(122deg, rgba(255, 255, 255, 0.24) 0%, rgba(234, 251, 249, 0.1) 60%, rgba(244, 236, 249, 0.06) 100%);
+  }
+  .dark .miku-canvas-veil {
+    background:
+      radial-gradient(circle at 14% 12%, rgba(7, 20, 30, 0.56) 0%, rgba(7, 20, 30, 0.24) 56%, rgba(7, 20, 30, 0.1) 100%),
+      linear-gradient(122deg, rgba(7, 20, 30, 0.36) 0%, rgba(12, 35, 48, 0.18) 62%, rgba(22, 22, 43, 0.14) 100%);
+  }
+
+  /* Tier 1: Floating acrylic navigation chrome (sidebar, topbar, bottom capsule dock) */
+  .glass-chrome {
+    background:
+      linear-gradient(122deg, rgba(255, 255, 255, 0.48) 0%, rgba(255, 255, 255, 0.12) 44%, rgba(57, 197, 187, 0.07) 78%, rgba(225, 40, 133, 0.05) 100%),
+      var(--miku-glass-chrome);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+    border: 1px solid var(--miku-glass-border);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.94),
+      inset 0 -1px 0 rgba(57, 197, 187, 0.16),
+      var(--miku-glass-shadow);
+  }
+  .dark .glass-chrome {
+    background:
+      linear-gradient(122deg, rgba(122, 242, 232, 0.1) 0%, rgba(14, 38, 52, 0.12) 46%, rgba(225, 40, 133, 0.06) 100%),
+      var(--miku-glass-chrome);
+    box-shadow:
+      inset 0 1px 0 rgba(122, 242, 232, 0.28),
+      inset 0 -1px 0 rgba(225, 40, 133, 0.14),
+      var(--miku-glass-shadow);
+  }
+
+  /* Tier 2: Main content panels (timetable grid, settings cards, modals) */
+  .glass-panel {
+    background:
+      linear-gradient(118deg, rgba(255, 255, 255, 0.46) 0%, rgba(255, 255, 255, 0.08) 42%, rgba(57, 197, 187, 0.06) 80%, rgba(225, 40, 133, 0.04) 100%),
+      var(--miku-glass-panel);
+    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(18px) saturate(165%);
+    border: 1px solid var(--miku-glass-border);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.88),
+      inset 0 0 0 1px rgba(57, 197, 187, 0.08),
+      0 12px 32px -14px rgba(10, 99, 99, 0.18);
+  }
+  .dark .glass-panel {
+    background:
+      linear-gradient(118deg, rgba(122, 242, 232, 0.08) 0%, rgba(10, 24, 35, 0.06) 46%, rgba(225, 40, 133, 0.05) 100%),
+      var(--miku-glass-panel);
+    box-shadow:
+      inset 0 1px 0 rgba(122, 242, 232, 0.22),
+      inset 0 0 0 1px rgba(122, 242, 232, 0.06),
+      0 16px 36px -16px rgba(0, 0, 0, 0.56);
+  }
+
+  /* Tier 3: Interactive acrylic tiles — STRICTLY NO backdrop-filter for 60fps scroll */
+  .glass-tile {
+    background:
+      linear-gradient(125deg, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.12) 55%, rgba(57, 197, 187, 0.06) 100%),
+      var(--miku-glass-tile);
+    border: 1px solid rgba(255, 255, 255, 0.84);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.82),
+      0 6px 18px -10px rgba(10, 99, 99, 0.15);
+    transition: transform 0.15s ease, border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+  }
+  .dark .glass-tile {
+    background:
+      linear-gradient(125deg, rgba(122, 242, 232, 0.07) 0%, rgba(14, 33, 46, 0.06) 60%, rgba(225, 40, 133, 0.04) 100%),
+      var(--miku-glass-tile);
+    border-color: rgba(122, 242, 232, 0.2);
+    box-shadow:
+      inset 0 1px 0 rgba(122, 242, 232, 0.12),
+      0 8px 20px -12px rgba(0, 0, 0, 0.48);
+  }
+  .glass-tile:hover {
+    border-color: rgba(57, 197, 187, 0.62);
+    background:
+      linear-gradient(125deg, rgba(255, 255, 255, 0.66) 0%, rgba(240, 253, 251, 0.34) 60%, rgba(57, 197, 187, 0.1) 100%),
+      rgba(255, 255, 255, 0.86);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.94),
+      0 10px 22px -12px rgba(10, 99, 99, 0.24);
+  }
+  .dark .glass-tile:hover {
+    border-color: rgba(122, 242, 232, 0.48);
+    background:
+      linear-gradient(125deg, rgba(122, 242, 232, 0.12) 0%, rgba(18, 44, 60, 0.24) 65%, rgba(225, 40, 133, 0.08) 100%),
+      rgba(16, 40, 56, 0.84);
+    box-shadow:
+      inset 0 1px 0 rgba(122, 242, 232, 0.22),
+      0 10px 24px -12px rgba(0, 0, 0, 0.58);
+  }
+  .glass-tile:active {
+    transform: scale(0.985);
+  }
+
+  .glass-input {
+    background: rgba(255, 255, 255, 0.78);
+    border: 1px solid rgba(57, 197, 187, 0.34);
+    color: var(--miku-ink);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+  }
+  .dark .glass-input {
+    background: rgba(8, 22, 32, 0.74);
+    border-color: rgba(122, 242, 232, 0.26);
+    color: var(--miku-ink);
+  }
+  .glass-input::placeholder {
+    color: #53747c;
+  }
+  .dark .glass-input::placeholder {
+    color: #7da8ae;
+  }
+  .glass-input:focus {
+    outline: none;
+    border-color: #0e7c7b;
+    background: rgba(255, 255, 255, 0.94);
+    box-shadow: 0 0 0 3px rgba(57, 197, 187, 0.24);
+  }
+  .dark .glass-input:focus {
+    border-color: #7af2e8;
+    background: rgba(12, 31, 44, 0.9);
+    box-shadow: 0 0 0 3px rgba(122, 242, 232, 0.22);
+  }
+
+  .glass-pill {
+    background: rgba(248, 254, 253, 0.76);
+    border: 1px solid rgba(255, 255, 255, 0.88);
+    color: var(--miku-muted);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  }
+  .dark .glass-pill {
+    background: rgba(14, 34, 48, 0.72);
+    border-color: rgba(122, 242, 232, 0.24);
+    color: var(--miku-muted);
+    box-shadow: inset 0 1px 0 rgba(122, 242, 232, 0.14);
+  }
+
+  /* Signature Miku Stage Hero (Timetable) — layered prism depth, WCAG AA safe white text */
+  .miku-hero {
+    position: relative;
+    background:
+      radial-gradient(circle at 86% 18%, rgba(122, 242, 232, 0.24) 0%, transparent 46%),
+      radial-gradient(circle at 12% 96%, rgba(225, 40, 133, 0.18) 0%, transparent 42%),
+      linear-gradient(126deg, rgba(8, 86, 90, 0.95) 0%, rgba(11, 108, 110, 0.93) 56%, rgba(17, 74, 96, 0.94) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.46);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.6),
+      inset 0 -1px 0 rgba(122, 242, 232, 0.28),
+      0 20px 38px -16px rgba(8, 86, 90, 0.48);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    backdrop-filter: blur(18px) saturate(170%);
+  }
+  .dark .miku-hero {
+    background:
+      radial-gradient(circle at 88% 16%, rgba(122, 242, 232, 0.2) 0%, transparent 48%),
+      radial-gradient(circle at 14% 96%, rgba(225, 40, 133, 0.2) 0%, transparent 44%),
+      linear-gradient(126deg, rgba(8, 66, 74, 0.9) 0%, rgba(14, 94, 102, 0.86) 54%, rgba(24, 52, 82, 0.9) 100%);
+    border: 1px solid rgba(122, 242, 232, 0.36);
+    box-shadow:
+      inset 0 1px 0 rgba(122, 242, 232, 0.38),
+      inset 0 -1px 0 rgba(225, 40, 133, 0.22),
+      0 22px 42px -16px rgba(0, 0, 0, 0.64);
+  }
+
+  /* Signature Vocaloid Deep Stage Hero (GPA) */
+  .miku-hero-deep {
+    position: relative;
+    background:
+      radial-gradient(circle at 88% 14%, rgba(122, 242, 232, 0.2) 0%, transparent 46%),
+      radial-gradient(circle at 10% 92%, rgba(225, 40, 133, 0.22) 0%, transparent 44%),
+      linear-gradient(132deg, rgba(7, 36, 46, 0.94) 0%, rgba(12, 84, 90, 0.9) 56%, rgba(22, 34, 62, 0.94) 100%);
+    border: 1px solid rgba(122, 242, 232, 0.34);
+    box-shadow:
+      inset 0 1px 0 rgba(122, 242, 232, 0.36),
+      inset 0 -1px 0 rgba(225, 40, 133, 0.2),
+      0 20px 40px -16px rgba(7, 36, 46, 0.54);
+    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(18px) saturate(165%);
+  }
+
+  /* Subtle diagonal specular sheen on hero hover */
+  .miku-prism-sheen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      118deg,
+      transparent 24%,
+      rgba(255, 255, 255, 0.14) 44%,
+      rgba(122, 242, 232, 0.1) 50%,
+      transparent 64%
+    );
+    transform: translateX(-8%);
+    transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .miku-prism-sheen:hover::after {
+    transform: translateX(8%);
+  }
+
+  /* Primary action button: #096263 -> #0E7A79 with #FFFFFF text (WCAG AA 5.15:1 - 7.15:1) */
+  .miku-btn-primary {
+    background: linear-gradient(135deg, #096263 0%, #0e7a79 100%);
+    color: #ffffff;
+    border: 1px solid rgba(122, 242, 232, 0.46);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.42),
+      0 8px 20px -8px rgba(9, 98, 99, 0.58);
+    transition: transform 0.14s ease, filter 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+  }
+  .miku-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.52),
+      0 10px 22px -8px rgba(14, 124, 123, 0.62);
+  }
+  .miku-btn-primary:active:not(:disabled) {
+    transform: scale(0.975);
+  }
+
+  /* Blue Archive / Sekai 45deg chamfered micro-badge (non-focusable tags only so outlines stay clean) */
+  .miku-chamfer {
+    clip-path: polygon(
+      5px 0,
+      100% 0,
+      100% calc(100% - 5px),
+      calc(100% - 5px) 100%,
+      0 100%,
+      0 5px
+    );
+  }
+
+  /* Project SEKAI subtle slanted rhythm tag */
+  .miku-skew-tag {
+    display: inline-flex;
+    align-items: center;
+    transform: skewX(-8deg);
+    border-radius: 6px;
+  }
+  .miku-skew-tag > * {
+    transform: skewX(8deg);
+  }
+
+  /* High-contrast WCAG AA calibrated badges (Light >= 6.0:1, Dark >= 8.5:1) */
+  .miku-badge-pink {
+    background: rgba(225, 40, 133, 0.13);
+    color: #a61458;
+    border: 1px solid rgba(225, 40, 133, 0.28);
+  }
+  .dark .miku-badge-pink {
+    background: rgba(225, 40, 133, 0.24);
+    color: #ff99c8;
+    border: 1px solid rgba(255, 153, 200, 0.36);
+  }
+
+  .miku-badge-teal {
+    background: rgba(57, 197, 187, 0.16);
+    color: #0a6363;
+    border: 1px solid rgba(14, 124, 123, 0.3);
+  }
+  .dark .miku-badge-teal {
+    background: rgba(122, 242, 232, 0.16);
+    color: #7af2e8;
+    border: 1px solid rgba(122, 242, 232, 0.34);
+  }
+
+  /* Active navigation prism capsule */
+  .miku-nav-active {
+    background: linear-gradient(120deg, rgba(57, 197, 187, 0.2) 0%, rgba(122, 242, 232, 0.12) 65%, rgba(225, 40, 133, 0.08) 100%);
+    color: #0a6363;
+    border: 1px solid rgba(57, 197, 187, 0.44);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.72),
+      0 6px 16px -10px rgba(10, 99, 99, 0.26);
+  }
+  .dark .miku-nav-active {
+    background: linear-gradient(120deg, rgba(122, 242, 232, 0.2) 0%, rgba(57, 197, 187, 0.12) 68%, rgba(225, 40, 133, 0.12) 100%);
+    color: #7af2e8;
+    border: 1px solid rgba(122, 242, 232, 0.38);
+    box-shadow:
+      inset 0 1px 0 rgba(122, 242, 232, 0.24),
+      0 8px 18px -10px rgba(0, 0, 0, 0.52);
+  }
+
+  /* Course cards — STRICTLY NO backdrop-filter for smooth timetable scrolling */
+  .miku-course-card {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.68),
+      0 4px 12px -8px rgba(10, 99, 99, 0.18);
+    transition: transform 0.14s ease, filter 0.15s ease, box-shadow 0.15s ease;
+  }
+  .dark .miku-course-card {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.14),
+      0 6px 14px -8px rgba(0, 0, 0, 0.45);
+  }
+  .miku-course-card:hover {
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.82),
+      0 8px 18px -10px rgba(10, 99, 99, 0.28);
+  }
+  .dark .miku-course-card:hover {
+    box-shadow:
+      inset 0 1px 0 rgba(122, 242, 232, 0.26),
+      0 8px 20px -10px rgba(0, 0, 0, 0.62);
+  }
+
+  /* Fallback when backdrop-filter is unavailable */
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    .glass-chrome,
+    .glass-panel {
+      background: rgba(248, 254, 253, 0.95);
+    }
+    .dark .glass-chrome,
+    .dark .glass-panel {
+      background: rgba(10, 24, 34, 0.95);
+    }
+    .glass-tile {
+      background: rgba(255, 255, 255, 0.94);
+    }
+    .dark .glass-tile {
+      background: rgba(14, 33, 46, 0.94);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

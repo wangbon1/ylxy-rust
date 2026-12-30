@@ -1,0 +1,160 @@
+import { invoke } from '@tauri-apps/api/core'
+import type {
+  AuthStatus,
+  BootstrapState,
+  CasChallenge,
+  EndpointConfig,
+  Exam,
+  GpaScale,
+  GpaSummary,
+  LightApp,
+  NotificationItem,
+  OpenLightAppResult,
+  ProviderMode,
+  Score,
+  SyncReport,
+  TimetableData,
+  TodoItem,
+} from '../types'
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__)
+}
+
+export function isAndroidBridgeAvailable(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.YlxyAndroid)
+}
+
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (!isTauriRuntime()) {
+    throw new Error('当前处于纯浏览器预览模式，请在 Tauri 桌面端或 Android 客户端中运行。')
+  }
+  return invoke<T>(cmd, args)
+}
+
+export const api = {
+  getBootstrapState: () => call<BootstrapState>('get_bootstrap_state'),
+  syncAll: () => call<SyncReport>('sync_all'),
+  getTimetable: (termId?: string | null) =>
+    call<TimetableData>('get_timetable', { termId: termId ?? null }),
+  getScores: (termId?: string | null) =>
+    call<Score[]>('get_scores', { termId: termId ?? null }),
+  markScoresSeen: () => call<void>('mark_scores_seen'),
+  calculateGpa: (scale: GpaScale, excludedIds: string[], termId?: string | null) =>
+    call<GpaSummary>('calculate_gpa', { scale, excludedIds, termId: termId ?? null }),
+  getExams: () => call<Exam[]>('get_exams'),
+  exportExamsIcs: () => call<string>('export_exams_ics'),
+  getNotifications: () => call<NotificationItem[]>('get_notifications'),
+  markNotificationRead: (id: string, isRead: boolean) =>
+    call<void>('mark_notification_read', { id, isRead }),
+  getTodos: () => call<TodoItem[]>('get_todos'),
+  toggleTodo: (id: string, completed: boolean) =>
+    call<void>('toggle_todo', { id, completed }),
+  getLightApps: () => call<LightApp[]>('get_light_apps'),
+  toggleLightAppPin: (id: string, pinned: boolean) =>
+    call<void>('toggle_light_app_pin', { id, pinned }),
+  openRegisteredApp: async (appId: string) => {
+    const res = await call<OpenLightAppResult>('open_light_app', {
+      appId,
+      notificationId: null,
+    })
+    if (res.launchToken && window.YlxyAndroid) {
+      window.YlxyAndroid.openLightAppByToken(res.launchToken)
+    }
+    return res
+  },
+  openRegisteredNotice: async (notificationId: string) => {
+    const res = await call<OpenLightAppResult>('open_light_app', {
+      appId: null,
+      notificationId,
+    })
+    if (res.launchToken && window.YlxyAndroid) {
+      window.YlxyAndroid.openLightAppByToken(res.launchToken)
+    }
+    return res
+  },
+  fetchCasChallenge: () => call<CasChallenge>('fetch_cas_challenge'),
+  loginCas: (studentId: string, password: string, captcha?: string | null) =>
+    call<AuthStatus>('login_cas', {
+      studentId,
+      password,
+      captcha: captcha?.trim() || null,
+    }),
+  completeWebviewAuth: (authToken: string) =>
+    call<AuthStatus>('complete_webview_auth', { authToken }),
+  logout: () => call<AuthStatus>('logout'),
+  setProviderMode: (mode: ProviderMode) =>
+    call<AuthStatus>('set_provider_mode', { mode }),
+  updateEndpointConfig: (config: EndpointConfig) =>
+    call<EndpointConfig>('update_endpoint_config', { config }),
+  clearCache: () => call<void>('clear_cache'),
+  refreshWidget: () => {
+    window.YlxyAndroid?.refreshWidget()
+  },
+}
+
+export function isCourseActiveInWeek(weeksBitmap: number, week: number): boolean {
+  if (week < 1 || week > 30) return false
+  return ((weeksBitmap >>> (week - 1)) & 1) === 1
+}
+
+export function formatWeeksBitmap(weeksBitmap: number): string {
+  const weeks: number[] = []
+  for (let w = 1; w <= 30; w++) {
+    if (isCourseActiveInWeek(weeksBitmap, w)) weeks.push(w)
+  }
+  if (weeks.length === 0) return '未排周次'
+  if (weeks.length === 1) return `第${weeks[0]}周`
+  const allOdd = weeks.every((w) => w % 2 === 1)
+  const allEven = weeks.every((w) => w % 2 === 0)
+  let stepTwo = true
+  for (let i = 1; i < weeks.length; i++) {
+    if (weeks[i] - weeks[i - 1] !== 2) {
+      stepTwo = false
+      break
+    }
+  }
+  if ((allOdd || allEven) && stepTwo) {
+    return `${weeks[0]}-${weeks[weeks.length - 1]}周(${allOdd ? '单' : '双'})`
+  }
+  const parts: string[] = []
+  let start = weeks[0]
+  let prev = weeks[0]
+  for (let i = 1; i < weeks.length; i++) {
+    if (weeks[i] === prev + 1) {
+      prev = weeks[i]
+    } else {
+      parts.push(start === prev ? `${start}` : `${start}-${prev}`)
+      start = prev = weeks[i]
+    }
+  }
+  parts.push(start === prev ? `${start}` : `${start}-${prev}`)
+  return `${parts.join(', ')}周`
+}
+
+export function formatKeyBackend(backend: string): string {
+  switch (backend) {
+    case 'windows_dpapi': return 'Windows DPAPI'
+    case 'android_keystore_strongbox': return 'Keystore (StrongBox)'
+    case 'android_keystore_tee': return 'Keystore (TEE)'
+    case 'android_keystore_software': return 'Keystore (软件)'
+    case 'android_keystore_unknown': return 'Android Keystore'
+    case 'file_0600': return '本地文件密钥'
+    default: return backend || '未知后端'
+  }
+}
+
+export function formatRelativeTime(tsSeconds: number | null): string {
+  if (!tsSeconds) return '从未同步'
+  const diff = Math.floor(Date.now() / 1000) - tsSeconds
+  if (diff < 15) return '刚刚'
+  if (diff < 60) return `${diff} 秒前`
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`
+  return new Date(tsSeconds * 1000).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
