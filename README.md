@@ -32,3 +32,47 @@ git clone [https://github.com/wangbon1/ylxy-rust.git](https://github.com/wangbon
 cd ylxy-rust
 pnpm install
 pnpm dev:web
+
+浏览器打开终端提示的本地地址即可体验完整界面，无需真实账号。
+
+测试与构建
+
+# 运行核心单元测试
+cargo test -p ylxy-core
+
+# 构建 Windows Release（产物输出至 target\release\ylxy-app.exe）
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
+
+# 构建 Android arm64-v8a APK（开发测试签名）
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\build-android.ps1 -SigningMode dev
+
+正式发布签名请通过环境变量传入凭据（切勿提交密钥库）：
+
+$env:YLXY_KEYSTORE_PATH = "C:\path\to\release.keystore"
+$env:YLXY_KEYSTORE_PASS = "<your-store-password>"
+$env:YLXY_KEY_ALIAS     = "<your-alias>"
+$env:YLXY_KEY_PASS      = "<your-key-password>"
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\build-android.ps1 -SigningMode release
+
+仓库结构
+
+ylxy-rust/
+├── crates/
+│   ├── ylxy-core/   # 纯 Rust 核心：认证/解析、加密 SQLite、GPA、ICS、容错同步与单测
+│   └── ylxy-cli/    # 命令行调试工具
+├── apps/web/        # Vue 3 + TypeScript + Tailwind v4 前端与本地美术资产
+├── src-tauri/       # Tauri 2.0 宿主机、DPAPI / Android JNI 安全桥与桌面小组件
+└── scripts/         # Windows / Android 构建脚本
+
+常见问题
+
+Q：Android 端登录时为什么建议用「网页认证兜底」？
+学校 CAS 服务端仅协商旧版 TLS 1.2 CBC 套件，Android 端 rustls 会握手失败；内置 System WebView 完成登录后会通过单次随机 JNI 令牌把会话交给 Rust，全程不向 JS 暴露明文 Cookie。
+
+Q：Windows 桌面端打开轻应用为什么提示需重新登录？
+当前桌面端独立外部窗口暂未与 Rust 共享会话 Cookie（Android 端已通过原生令牌免登注入）。
+
+相关文档与联系
+
+• DISCLAIMER.md · SECURITY.md · CHANGELOG.md · LICENSE（MIT）
+• 如校方或相关权利人认为内容不妥，请联系 wangbon3@outlook.com，24 小时内响应修改或移除。
