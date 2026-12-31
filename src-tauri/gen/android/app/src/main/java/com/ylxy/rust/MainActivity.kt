@@ -156,20 +156,32 @@ class MainActivity : TauriActivity() {
                 val file = File(dir, filename)
                 file.writeText(content, Charsets.UTF_8)
                 val uri = FileProvider.getUriForFile(applicationContext, "$packageName.fileprovider", file)
+                val latch = java.util.concurrent.CountDownLatch(1)
+                val result = java.util.concurrent.atomic.AtomicReference("error:日历启动超时")
                 runOnUiThread {
                     try {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/calendar"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            clipData = ClipData.newUri(contentResolver, "日历", uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "text/calendar")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        } catch (_: ActivityNotFoundException) {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/calendar"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                clipData = ClipData.newUri(contentResolver, "日历", uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(Intent.createChooser(send, "分享日历"))
                         }
-                        startActivity(Intent.createChooser(send, "分享日历"))
+                        result.set("ok")
                     } catch (err: Exception) {
-                        Log.w("YlxyCalendar", "分享失败: ${err.javaClass.simpleName}")
+                        Log.w("YlxyCalendar", "分享失败: " + err.javaClass.simpleName)
+                        result.set("error:无法打开日历")
+                    } finally {
+                        latch.countDown()
                     }
                 }
-                "ok"
+                latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                result.get()
             } catch (_: Exception) {
                 "error:无法准备日历分享"
             }

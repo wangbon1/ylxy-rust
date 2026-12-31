@@ -18,6 +18,9 @@ function weeks(expr) {
 }
 
 test('解析连续、单双和跳周及全角符号', () => {
+  assert.deepEqual(weeks('1-15(单)周'), [1, 3, 5, 7, 9, 11, 13, 15])
+  assert.deepEqual(weeks('1-8(单),10-16(双)'), [1, 3, 5, 7, 10, 12, 14, 16])
+  assert.deepEqual(weeks('1-15单'), [1, 3, 5, 7, 9, 11, 13, 15])
   assert.deepEqual(weeks('1-4周'), [1, 2, 3, 4])
   assert.deepEqual(weeks('1-15(单)'), [1, 3, 5, 7, 9, 11, 13, 15])
   assert.deepEqual(weeks('2-16周（双）'), [2, 4, 6, 8, 10, 12, 14, 16])

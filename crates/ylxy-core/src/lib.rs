@@ -340,6 +340,11 @@ mod tests {
         assert_eq!(ics.matches("TRIGGER:-PT15M").count(), 3);
         assert!(!ics.contains("\r\nBEGIN:BAD"));
         assert!(ics.contains("SUMMARY:课程\\nBEGIN:BAD"));
+        let mut teacher_only = course.clone();
+        teacher_only.teacher = "教师".into();
+        teacher_only.note.clear();
+        let teacher_ics = schedule::export_timetable_to_ics(&term, &[teacher_only], &times, Some(0));
+        assert!(teacher_ics.contains("DESCRIPTION:教师\r\n"));
         let no_alarm = schedule::export_timetable_to_ics(&term, std::slice::from_ref(&course), &times, Some(0));
         assert!(!no_alarm.contains("VALARM"));
         let mut even = course;
@@ -459,6 +464,19 @@ mod tests {
         assert!(report.courses_count >= 10);
         assert!(report.widget_snapshot_updated);
         assert!(snap.exists());
+    }
+
+    #[tokio::test]
+    async fn test_bootstrap_rebuilds_missing_widget_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("ylxy.db"), [7u8; 32], "test", false).unwrap();
+        let snap = tmp.path().join("widget_timetable.json");
+        let svc = AppService::new(db, snap.clone());
+        svc.sync_all().await.unwrap();
+        std::fs::remove_file(&snap).unwrap();
+        let boot = svc.bootstrap_state().unwrap();
+        assert!(snap.exists());
+        assert!(boot.widget_updated_at.is_some());
     }
 
     #[tokio::test]

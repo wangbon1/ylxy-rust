@@ -160,8 +160,8 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         )
         views.setOnClickPendingIntent(R.id.widget_refresh, refreshPi)
 
-        val snapshotFile = File(context.filesDir, "widget_timetable.json")
-        if (!snapshotFile.exists()) {
+        val snapshotFile = resolveSnapshotFile(context)
+        if (snapshotFile == null) {
             views.setTextViewText(R.id.widget_header, "今日日程 · 未同步")
             views.setTextViewText(R.id.widget_summary, "")
             views.setTextViewText(R.id.widget_empty, "点击打开「智慧榆苑轻享」同步日程")
@@ -400,7 +400,7 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             val todoIds = listOf(R.id.widget_todo_1, R.id.widget_todo_2)
             pendingTodos.take(2).forEachIndexed { idx, todo ->
                 val id = todoIds[idx]
-                val line = if (todo.dueAt.isNotBlank()) "☐ ${todo.title} · ${todo.dueAt}" else "☐ ${todo.title}"
+                val line = if (todo.dueAt.isNotBlank()) "☐ ${todo.title} · ${todo.dueAt.replace('T', ' ')}" else "☐ ${todo.title}"
                 views.setTextViewText(id, line)
                 views.setTextColor(id, palette.primaryText)
                 views.setViewVisibility(id, View.VISIBLE)
@@ -452,6 +452,15 @@ class TimetableWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+        internal fun newestSnapshot(files: List<File>): File? =
+            files.filter { it.isFile }.maxByOrNull { it.lastModified() }
+
+        internal fun resolveSnapshotFile(context: Context): File? {
+            val dataDir = if (android.os.Build.VERSION.SDK_INT >= 24) context.dataDir
+                else File(context.applicationInfo.dataDir)
+            return newestSnapshot(listOf(File(dataDir, "widget_timetable.json"), File(context.filesDir, "widget_timetable.json")))
+        }
+
 
         internal fun parseMinutes(hhMm: String): Int? {
             val parts = hhMm.trim().split(":")

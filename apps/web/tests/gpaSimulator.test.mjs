@@ -38,6 +38,7 @@ test('新课、重修和排除不修改真实成绩', () => {
 })
 
 test('目标反推状态', () => {
+  assert.notEqual(solveTargetGpa({ baseWeightedPoints: 4.0000000001, baseCredits: 1, targetGpa: 4, plannedCredits: 1, scale: 'standard4' }).status, 'invalid')
   const base = { baseWeightedPoints: 30, baseCredits: 10, targetGpa: 3.2, plannedCredits: 5, scale: 'standard4' }
   assert.equal(solveTargetGpa(base).status, 'reachable')
   assert.ok(Math.abs(solveTargetGpa(base).required - 3.6) < 1e-9)

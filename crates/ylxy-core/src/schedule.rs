@@ -326,7 +326,7 @@ pub fn export_timetable_to_ics(
             if !course.teacher.is_empty() || !course.note.is_empty() {
                 lines.push(format!(
                     "DESCRIPTION:{}",
-                    escape_ics(&format!("{}\n{}", course.teacher, course.note))
+                    escape_ics(&[course.teacher.as_str(), course.note.as_str()].into_iter().filter(|v| !v.trim().is_empty()).collect::<Vec<_>>().join("\n"))
                 ));
             }
             if reminder != 0 {

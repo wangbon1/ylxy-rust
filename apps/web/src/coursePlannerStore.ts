@@ -49,18 +49,17 @@ export function emptyPlanner(): PlannerState {
 }
 
 export function parseWeeksExpr(expr: string): number {
-  let text = expr.trim().replace(/，/g, ',').replace(/（/g, '(').replace(/）/g, ')')
-  text = text.replace(/\s+/g, '')
-  const parity = text.match(/\((单|双)\)$/)?.[1]
-  if (parity) text = text.slice(0, -3)
-  text = text.replace(/周$/, '')
-  if (!text) return 0
+  const parts = expr.trim().replace(/，/g, ',').replace(/（/g, '(').replace(/）/g, ')').replace(/\s+/g, '').replace(/周(?=\()/g, '').split(',')
+  const parsed = parts.map(part => part.match(/^(\d+)(?:-(\d+))?(?:\(([单双])\)|([单双]))?周?$/))
+  if (parsed.some(m => !m)) return 0
+  // A sole parenthesized suffix on the last segment applies to the whole expression.
+  const last = parsed[parsed.length - 1]!
+  const global = parsed.length > 1 && last[3] && parsed.slice(0, -1).every(m => !m![3] && !m![4]) ? last[3] : ''
   let bitmap = 0
-  for (const part of text.split(',')) {
-    const match = part.match(/^(\d+)(?:-(\d+))?$/)
-    if (!match) return 0
-    const start = Number(match[1]), end = Number(match[2] ?? match[1])
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end > 30 || end < start) return 0
+  for (const m of parsed) {
+    const start = Number(m![1]), end = Number(m![2] ?? m![1])
+    if (start < 1 || end > 30 || end < start) return 0
+    const parity = global || m![3] || m![4]
     for (let week = start; week <= end; week++) {
       if ((parity === '单' && week % 2 === 0) || (parity === '双' && week % 2 !== 0)) continue
       bitmap |= 1 << (week - 1)

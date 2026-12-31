@@ -32,6 +32,7 @@ const examBusy = ref(false)
 const deleteExamId = ref('')
 
 function editExam(exam?: Exam) {
+  deleteExamId.value = ''
   examForm.value = exam ? { ...exam } : {
     id: '', termId: 'local', courseName: '', examDate: '', startTime: '',
     endTime: '', location: '', seatNo: '', note: '',
@@ -435,13 +436,13 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
             <h3 class="font-semibold">预期新课</h3>
             <form class="grid gap-2 min-w-0 sm:grid-cols-3" @submit.prevent="savePlanned">
               <label class="min-w-0 text-sm">课程名
-                <input v-model="draft.courseName" class="glass-pill rounded-xl p-2 w-full min-w-0" required />
+                <input v-model="draft.courseName" class="glass-input rounded-xl p-2 w-full min-w-0" required />
               </label>
               <label class="min-w-0 text-sm">学分
-                <input v-model.number="draft.credit" type="number" min="0" max="30" step="any" class="glass-pill rounded-xl p-2 w-full min-w-0" required />
+                <input v-model.number="draft.credit" type="number" min="0" max="30" step="any" class="glass-input rounded-xl p-2 w-full min-w-0" required />
               </label>
               <label class="min-w-0 text-sm">预期成绩
-                <input v-model="draft.scoreRaw" placeholder="如 85 或 良好" class="glass-pill rounded-xl p-2 w-full min-w-0" required />
+                <input v-model="draft.scoreRaw" placeholder="如 85 或 良好" class="glass-input rounded-xl p-2 w-full min-w-0" required />
               </label>
               <div class="flex flex-wrap gap-2">
                 <button class="chip" type="submit">{{ draft.id ? '保存修改' : '添加课程' }}</button>
@@ -451,7 +452,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
             <div v-for="p in simulator.planned" :key="p.id" class="flex flex-wrap items-center gap-2 text-sm min-w-0">
               <span class="min-w-0 break-words">{{ p.courseName }} · {{ p.credit }} 学分 · {{ p.scoreRaw }}</span>
               <button type="button" class="chip" @click="draft = { ...p }">编辑</button>
-              <button type="button" class="chip" @click="simulator.planned = simulator.planned.filter(x => x.id !== p.id)">删除</button>
+              <button type="button" class="chip" @click="simulator.planned = simulator.planned.filter(x => x.id !== p.id); if (draft.id === p.id) draft = { id: '', courseName: '', credit: 1, scoreRaw: '' }">删除</button>
             </div>
           </section>
 
@@ -463,7 +464,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
               <label class="flex flex-wrap items-center gap-2 min-w-0">
                 <span class="break-words">{{ s.courseName }}（原 {{ s.scoreRaw }}）</span>
                 <input :value="overrideDrafts[s.id] ?? ''" @input="setOverride(s.id, $event)"
-                  placeholder="模拟成绩" class="glass-pill rounded-xl p-2 w-28 max-w-full min-w-0" />
+                  placeholder="模拟成绩" class="glass-input rounded-xl p-2 w-28 max-w-full min-w-0" />
               </label>
               <button v-if="overrideDrafts[s.id]" type="button" class="chip"
                 @click="restoreOverride(s.id)">恢复原分</button>
@@ -475,10 +476,10 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
             <p class="text-xs">以当前模拟结果为基础，计算额外计划学分所需的平均绩点。</p>
             <div class="grid gap-2 min-w-0 sm:grid-cols-2">
               <label class="min-w-0 text-sm">目标 GPA
-                <input v-model.number="targetGpa" type="number" min="0" :max="scale === 'scale5' ? 5 : 4" step="any" class="glass-pill rounded-xl p-2 w-full min-w-0" />
+                <input v-model.number="targetGpa" type="number" min="0" :max="scale === 'scale5' ? 5 : 4" step="any" class="glass-input rounded-xl p-2 w-full min-w-0" />
               </label>
               <label class="min-w-0 text-sm">额外计划学分
-                <input v-model.number="plannedCredits" type="number" min="0.01" step="any" class="glass-pill rounded-xl p-2 w-full min-w-0" />
+                <input v-model.number="plannedCredits" type="number" min="0.01" step="any" class="glass-input rounded-xl p-2 w-full min-w-0" />
               </label>
             </div>
             <p role="status" class="text-sm break-words">
@@ -589,7 +590,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
         </label>
         <div class="flex flex-wrap items-end gap-2">
           <button type="submit" class="chip" :disabled="examBusy">保存考试</button>
-          <button type="button" class="chip" @click="examForm = null">取消</button>
+          <button type="button" class="chip" @click="examForm = null; deleteExamId = ''">取消</button>
         </div>
       </form>
       <div
@@ -629,7 +630,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
               <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] mt-1 tabular-nums">
                 <span>{{ ex.examDate }}</span>
                 <span class="px-1.5 py-0.5 rounded-md bg-white/65 dark:bg-white/8">
-                  {{ ex.startTime }} - {{ ex.endTime }}
+                  {{ ex.startTime && ex.endTime ? ex.startTime + ' - ' + ex.endTime : ex.startTime || ex.endTime || '全天' }}
                 </span>
               </div>
             </div>
@@ -641,7 +642,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
             </span>
           </div>
           <div class="flex items-center justify-between text-xs text-[#11252C] dark:text-[#EAFBF9] pt-2.5 border-t border-[#39C5BB]/18 dark:border-[#7AF2E8]/14">
-            <span class="truncate">地点 {{ ex.location }}</span>
+            <span v-if="ex.location" class="truncate">地点 {{ ex.location }}</span>
             <span v-if="ex.seatNo" class="font-semibold text-[#0A6363] dark:text-[#7AF2E8] tabular-nums shrink-0">
               座位 {{ ex.seatNo }}
             </span>

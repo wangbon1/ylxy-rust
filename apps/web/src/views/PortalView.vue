@@ -28,8 +28,9 @@ const todoBusy = ref(false)
 const deleteTodoId = ref('')
 
 function editTodo(todo?: TodoItem) {
+  deleteTodoId.value = ''
   todoForm.value = todo
-    ? { id: todo.id, title: todo.title, category: todo.category, dueAt: todo.dueAt ?? '' }
+    ? { id: todo.id, title: todo.title, category: todo.category, dueAt: /^\d{4}-\d{2}-\d{2}$/.test(todo.dueAt ?? '') ? todo.dueAt + 'T09:00' : (todo.dueAt ?? '') }
     : { title: '', category: '个人', dueAt: '' }
   todoFormOpen.value = true
 }
@@ -259,7 +260,7 @@ async function toggleTodo(t: TodoItem, event: Event) {
         </label>
         <div class="flex flex-wrap gap-2">
           <button type="submit" class="chip" :disabled="todoBusy">保存待办</button>
-          <button type="button" class="chip" @click="todoFormOpen = false">取消</button>
+          <button type="button" class="chip" @click="todoFormOpen = false; deleteTodoId = ''">取消</button>
         </div>
       </form>
     <div :class="filteredTodos.length ? 'glass-panel rounded-3xl overflow-hidden' : ''">

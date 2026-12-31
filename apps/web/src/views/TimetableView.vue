@@ -648,36 +648,36 @@ function isTodayLane(day: number): boolean {
 
         <form class="grid gap-2 min-w-0 sm:grid-cols-2" @submit.prevent="saveCandidate">
           <label class="min-w-0 text-sm">课程名
-            <input v-model="candidateDraft.courseName" required class="glass-pill rounded-xl p-2 w-full min-w-0" />
+            <input v-model="candidateDraft.courseName" required class="glass-input rounded-xl p-2 w-full min-w-0" />
           </label>
           <label class="min-w-0 text-sm">教师
-            <input v-model="candidateDraft.teacher" class="glass-pill rounded-xl p-2 w-full min-w-0" />
+            <input v-model="candidateDraft.teacher" class="glass-input rounded-xl p-2 w-full min-w-0" />
           </label>
           <label class="min-w-0 text-sm">课程号
-            <input v-model="candidateDraft.courseCode" class="glass-pill rounded-xl p-2 w-full min-w-0" />
+            <input v-model="candidateDraft.courseCode" class="glass-input rounded-xl p-2 w-full min-w-0" />
           </label>
           <label class="min-w-0 text-sm">教学班号
-            <input v-model="candidateDraft.classCode" class="glass-pill rounded-xl p-2 w-full min-w-0" />
+            <input v-model="candidateDraft.classCode" class="glass-input rounded-xl p-2 w-full min-w-0" />
           </label>
           <label class="min-w-0 text-sm">学分
-            <input v-model.number="candidateDraft.credit" type="number" min="0" max="30" step="any" required class="glass-pill rounded-xl p-2 w-full min-w-0" />
+            <input v-model.number="candidateDraft.credit" type="number" min="0" max="30" step="any" required class="glass-input rounded-xl p-2 w-full min-w-0" />
           </label>
           <label class="min-w-0 text-sm">星期
-            <select v-model.number="candidateDraft.dayOfWeek" class="glass-pill rounded-xl p-2 w-full min-w-0">
+            <select v-model.number="candidateDraft.dayOfWeek" class="glass-input rounded-xl p-2 w-full min-w-0">
               <option v-for="(day, index) in dayLabels" :key="day" :value="index + 1">周{{ day }}</option>
             </select>
           </label>
           <label class="min-w-0 text-sm">起始节次
-            <input v-model.number="candidateDraft.startSection" type="number" min="1" max="14" required class="glass-pill rounded-xl p-2 w-full min-w-0" />
+            <input v-model.number="candidateDraft.startSection" type="number" min="1" max="14" required class="glass-input rounded-xl p-2 w-full min-w-0" />
           </label>
           <label class="min-w-0 text-sm">连续节数
-            <input v-model.number="candidateDraft.sectionSpan" type="number" min="1" max="6" required class="glass-pill rounded-xl p-2 w-full min-w-0" />
+            <input v-model.number="candidateDraft.sectionSpan" type="number" min="1" max="6" required class="glass-input rounded-xl p-2 w-full min-w-0" />
           </label>
           <label class="min-w-0 text-sm">周次
-            <input v-model="candidateDraft.weeksExpr" placeholder="1-15(单)" required class="glass-pill rounded-xl p-2 w-full min-w-0" />
+            <input v-model="candidateDraft.weeksExpr" placeholder="1-15(单)" required class="glass-input rounded-xl p-2 w-full min-w-0" />
           </label>
           <label class="min-w-0 text-sm">优先级
-            <select v-model="candidateDraft.priority" class="glass-pill rounded-xl p-2 w-full min-w-0">
+            <select v-model="candidateDraft.priority" class="glass-input rounded-xl p-2 w-full min-w-0">
               <option value="high">高</option><option value="normal">普通</option><option value="backup">备选</option>
             </select>
           </label>
@@ -693,6 +693,7 @@ function isTodayLane(day: number): boolean {
             <span class="break-words font-semibold">{{ course.courseName }}</span>
           </label>
           <p class="text-xs break-words">周{{ dayLabels[course.dayOfWeek - 1] }} · 第 {{ course.startSection }}–{{ course.startSection + course.sectionSpan - 1 }} 节 · {{ course.weeksExpr }} · {{ course.credit }} 学分</p>
+          <p class="text-xs break-words">教师 {{ course.teacher || '--' }} · 优先级 {{ ({ high: '高', normal: '普通', backup: '备选' })[course.priority] }}</p>
           <p class="text-xs break-words">课程号 {{ course.courseCode || '--' }} · 教学班号 {{ course.classCode || '--' }}</p>
           <div class="flex flex-wrap gap-2">
             <button type="button" class="chip disabled:opacity-40" :disabled="!course.courseCode.trim()" @click="copyCourseCode(course.courseCode)">复制课程号</button>

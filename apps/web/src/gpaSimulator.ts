@@ -106,7 +106,7 @@ export function solveTargetGpa(input: {
   const max = scale === 'scale5' ? 5 : 4
   if (![baseWeightedPoints, baseCredits, targetGpa, plannedCredits].every(Number.isFinite)
     || baseWeightedPoints < 0 || baseCredits < 0 || plannedCredits <= 0
-    || targetGpa < 0 || targetGpa > max || baseWeightedPoints > baseCredits * max) {
+    || targetGpa < 0 || targetGpa > max || baseWeightedPoints > baseCredits * max + 1e-9) {
     return { status: 'invalid' }
   }
   const required = (targetGpa * (baseCredits + plannedCredits) - baseWeightedPoints) / plannedCredits
