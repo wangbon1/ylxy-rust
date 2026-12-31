@@ -14,7 +14,7 @@ use crate::error::{CoreError, CoreResult};
 use crate::models::{
     default_section_times, Course, EndpointConfig, Exam, LightApp, ModuleSyncStatus,
     NotificationItem, PersistedCookie, ProviderMode, Score, Term, TodoItem, WidgetCourseItem,
-    WidgetTimetableSnapshot,
+    WidgetExamItem, WidgetTimetableSnapshot, WidgetTodoItem,
 };
 use crate::providers::mock::{
     MOCK_COURSE_IDS, MOCK_DISPLAY_NAME, MOCK_EXAM_IDS, MOCK_LIGHT_APP_IDS, MOCK_NOTIFICATION_IDS,
@@ -1310,7 +1310,7 @@ impl Database {
             .lock()
             .map_err(|_| CoreError::Storage("快照锁已损坏".to_string()))?;
 
-        let (term_label, start_date, total_weeks, courses) = {
+        let (term_label, start_date, total_weeks, courses, exams, todos) = {
             let mut conn = self.lock()?;
             let tx = conn.transaction()?;
 
@@ -1367,8 +1367,50 @@ impl Database {
                 None => Vec::new(),
             };
 
+            let exams: Vec<WidgetExamItem> = {
+                let mut stmt = tx.prepare(
+                    "SELECT id, course_name, exam_date, start_time, end_time, location, seat_no
+                     FROM exams ORDER BY exam_date ASC, start_time ASC, course_name ASC",
+                )?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok(WidgetExamItem {
+                            id: r.get(0)?,
+                            course_name: r.get(1)?,
+                            exam_date: r.get(2)?,
+                            start_time: r.get(3)?,
+                            end_time: r.get(4)?,
+                            location: r.get(5)?,
+                            seat_no: r.get(6)?,
+                        })
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                rows
+            };
+
+            let todos: Vec<WidgetTodoItem> = {
+                let mut stmt = tx.prepare(
+                    "SELECT id, title, category, due_at
+                     FROM todos
+                     WHERE completed = 0
+                     ORDER BY CASE WHEN due_at IS NULL OR TRIM(due_at) = '' THEN 1 ELSE 0 END,
+                              due_at ASC, title ASC",
+                )?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok(WidgetTodoItem {
+                            id: r.get(0)?,
+                            title: r.get(1)?,
+                            category: r.get(2)?,
+                            due_at: r.get(3)?,
+                        })
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                rows
+            };
+
             tx.commit()?;
-            (label, start, weeks, items)
+            (label, start, weeks, items, exams, todos)
         };
 
         let section_times = self
@@ -1385,6 +1427,8 @@ impl Database {
             updated_at: now,
             section_times,
             courses,
+            exams,
+            todos,
         };
 
         if let Some(parent) = snapshot_path.parent() {

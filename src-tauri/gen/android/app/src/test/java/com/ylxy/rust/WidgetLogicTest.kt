@@ -1,0 +1,74 @@
+package com.ylxy.rust
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WidgetLogicTest {
+
+    @Test
+    fun computeTermWeek_handlesPreTermDatesWithoutTruncatingToWeekOne() {
+        val start = TimetableWidgetProvider.parseIsoEpochDay("2026-09-07")!!
+        val (hasStart1, rawWeek1, inTerm1) = TimetableWidgetProvider.computeTermWeek("2026-09-07", 18, start - 1)
+        assertTrue(hasStart1)
+        assertEquals(0, rawWeek1)
+        assertFalse(inTerm1)
+
+        val (hasStart7, rawWeek7, inTerm7) = TimetableWidgetProvider.computeTermWeek("2026-09-07", 18, start - 7)
+        assertTrue(hasStart7)
+        assertEquals(0, rawWeek7)
+        assertFalse(inTerm7)
+    }
+
+    @Test
+    fun computeTermWeek_handlesInTermAndPostTermBoundaries() {
+        val start = TimetableWidgetProvider.parseIsoEpochDay("2026-09-07")!!
+        assertEquals(Triple(true, 1, true), TimetableWidgetProvider.computeTermWeek("2026-09-07", 18, start))
+        assertEquals(Triple(true, 2, true), TimetableWidgetProvider.computeTermWeek("2026-09-07", 18, start + 7))
+        assertEquals(Triple(true, 18, true), TimetableWidgetProvider.computeTermWeek("2026-09-07", 18, start + 18 * 7 - 1))
+        assertEquals(Triple(true, 19, false), TimetableWidgetProvider.computeTermWeek("2026-09-07", 18, start + 18 * 7))
+        assertEquals(Triple(false, 0, false), TimetableWidgetProvider.computeTermWeek("", 18, start))
+    }
+
+    @Test
+    fun parseIsoEpochDay_rejectsInvalidDates() {
+        assertNull(TimetableWidgetProvider.parseIsoEpochDay("2026-02-30"))
+        assertNull(TimetableWidgetProvider.parseIsoEpochDay(""))
+        assertNull(TimetableWidgetProvider.parseIsoEpochDay("bad"))
+        assertEquals(
+            TimetableWidgetProvider.epochDayUtcNoon(2026, 8, 7),
+            TimetableWidgetProvider.parseIsoEpochDay("2026-09-07")
+        )
+    }
+
+    @Test
+    fun parseMinutes_validatesClockRange() {
+        assertEquals(510, TimetableWidgetProvider.parseMinutes("08:30"))
+        assertEquals(0, TimetableWidgetProvider.parseMinutes("00:00"))
+        assertEquals(1439, TimetableWidgetProvider.parseMinutes("23:59"))
+        assertNull(TimetableWidgetProvider.parseMinutes("25:00"))
+        assertNull(TimetableWidgetProvider.parseMinutes("12:60"))
+        assertNull(TimetableWidgetProvider.parseMinutes("bad"))
+    }
+
+    @Test
+    fun selectPriorityCourseIndices_prefersOngoingAndUpcomingOverFinished() {
+        // 5 courses: first 2 finished, 1 ongoing, 2 upcoming; budget 3
+        assertEquals(
+            listOf(2, 3, 4),
+            TimetableWidgetProvider.selectPriorityCourseIndices(listOf(2, 2, 0, 1, 1), 3)
+        )
+        // All finished -> keep last `budget` courses
+        assertEquals(
+            listOf(2, 3, 4),
+            TimetableWidgetProvider.selectPriorityCourseIndices(listOf(2, 2, 2, 2, 2), 3)
+        )
+        // Fits within budget -> preserve all in original order
+        assertEquals(
+            listOf(0, 1, 2),
+            TimetableWidgetProvider.selectPriorityCourseIndices(listOf(2, 0, 1), 3)
+        )
+    }
+}

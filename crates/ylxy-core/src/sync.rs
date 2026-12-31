@@ -479,6 +479,7 @@ impl AppService {
         let todos_count = todos.as_ref().map(|v| v.len()).unwrap_or(0);
         let light_apps_count = light_apps.as_ref().map(|v| v.len()).unwrap_or(0);
         let has_timetable = timetable.is_some();
+        let has_widget_data = has_timetable || exams.is_some() || todos.is_some();
         let now = Utc::now().timestamp();
         let mode_str = match mode {
             ProviderMode::Mock => "mock",
@@ -524,7 +525,7 @@ impl AppService {
                     db.set_student_profile(Some(MOCK_STUDENT_ID), Some(MOCK_DISPLAY_NAME))?;
                     db.set_meta("logged_in", "1")?;
                 }
-                let updated = if has_timetable && mode_epoch.load(Ordering::SeqCst) == start_epoch {
+                let updated = if has_widget_data && mode_epoch.load(Ordering::SeqCst) == start_epoch {
                     db.write_widget_timetable_snapshot(&snap).is_ok()
                 } else {
                     false
@@ -853,7 +854,11 @@ impl AppService {
     }
 
     pub fn toggle_todo(&self, id: &str, completed: bool) -> CoreResult<()> {
-        self.db.toggle_todo(id, completed)
+        self.db.toggle_todo(id, completed)?;
+        let _ = self
+            .db
+            .write_widget_timetable_snapshot(&self.widget_snapshot_path);
+        Ok(())
     }
 
     pub fn get_light_apps(&self) -> CoreResult<Vec<LightApp>> {

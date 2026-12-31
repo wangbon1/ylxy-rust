@@ -22,8 +22,27 @@ import type {
   SyncReport,
   TimetableData,
   TodoItem,
+  WidgetPrefs,
+  WidgetThemeId,
   YwtbOverview,
 } from '../types'
+import { isThemeId, type ThemeId } from '../themes'
+
+const WIDGET_THEME_KEY = 'ylxy-widget-theme'
+const WIDGET_OPACITY_KEY = 'ylxy-widget-opacity'
+const DEFAULT_WIDGET_OPACITY = 90
+
+function normalizeWidgetTheme(raw: unknown): WidgetThemeId {
+  if (raw === 'follow_app') return 'follow_app'
+  if (typeof raw === 'string' && isThemeId(raw)) return raw
+  return 'follow_app'
+}
+
+function normalizeWidgetOpacity(raw: unknown): number {
+  const num = Number(raw)
+  if (!Number.isFinite(num)) return DEFAULT_WIDGET_OPACITY
+  return Math.max(25, Math.min(100, Math.round(num)))
+}
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__)
@@ -115,8 +134,93 @@ export const api = {
   fetchSchoolIntro: () => call<SchoolIntroOverview>('fetch_school_intro'),
   fetchSchoolIntroModule: (moduleType: string) =>
     call<SchoolIntroDetail>('fetch_school_intro_module', { moduleType }),
-  refreshWidget: () => {
-    window.YlxyAndroid?.refreshWidget()
+  refreshWidget: (): boolean => {
+    try {
+      const bridge = window.YlxyAndroid
+      if (typeof bridge?.refreshWidget !== 'function') return false
+      bridge.refreshWidget()
+      return true
+    } catch {
+      return false
+    }
+  },
+  requestPinWidget: (): { status: 'ok' | 'permission' | 'unsupported' | 'error'; message: string } => {
+    const fn = window.YlxyAndroid?.requestPinWidget
+    if (typeof fn !== 'function') {
+      return { status: 'unsupported', message: '请在 Android 客户端中添加到手机桌面' }
+    }
+    let status: string
+    try {
+      status = window.YlxyAndroid!.requestPinWidget!()
+    } catch {
+      return { status: 'error', message: '调用 Android 小组件接口失败，请重新打开应用或在桌面手动添加' }
+    }
+    if (status === 'ok') {
+      return {
+        status: 'ok',
+        message: '已请求添加到桌面（部分机型会直接添加而不弹窗，请返回桌面查看；若未出现请检查「桌面快捷方式」权限）',
+      }
+    }
+    if (typeof status === 'string' && status.startsWith('permission:')) {
+      const detail = status.slice('permission:'.length).trim()
+      return {
+        status: 'permission',
+        message: detail || '未开启「桌面快捷方式」权限，系统拦截了添加弹窗',
+      }
+    }
+    if (typeof status === 'string' && status.startsWith('unsupported:')) {
+      const detail = status.slice('unsupported:'.length).trim()
+      return { status: 'unsupported', message: detail || '无法自动添加小组件，请在桌面手动添加' }
+    }
+    if (typeof status === 'string' && status.startsWith('error:')) {
+      const detail = status.slice('error:'.length).trim()
+      return { status: 'error', message: detail || '无法自动添加小组件，请在桌面手动添加' }
+    }
+    return { status: 'error', message: '无法自动添加小组件，请在桌面手动添加' }
+  },
+  openAppPermissionSettings: (): boolean => {
+    const fn = window.YlxyAndroid?.openAppPermissionSettings
+    if (typeof fn !== 'function') return false
+    try {
+      return window.YlxyAndroid!.openAppPermissionSettings!() === 'ok'
+    } catch {
+      return false
+    }
+  },
+  getWidgetPrefs: (): WidgetPrefs => {
+    try {
+      const nativeJson = window.YlxyAndroid?.getWidgetPrefsJson?.()
+      if (nativeJson) {
+        const parsed = JSON.parse(nativeJson) as { theme?: unknown; opacity?: unknown }
+        return {
+          theme: normalizeWidgetTheme(parsed.theme),
+          opacity: normalizeWidgetOpacity(parsed.opacity),
+        }
+      }
+    } catch {
+      // Fallback to localStorage below.
+    }
+    return {
+      theme: normalizeWidgetTheme(localStorage.getItem(WIDGET_THEME_KEY)),
+      opacity: normalizeWidgetOpacity(localStorage.getItem(WIDGET_OPACITY_KEY)),
+    }
+  },
+  setWidgetPrefs: (prefs: WidgetPrefs): void => {
+    const safeTheme = normalizeWidgetTheme(prefs.theme)
+    const safeOpacity = normalizeWidgetOpacity(prefs.opacity)
+    localStorage.setItem(WIDGET_THEME_KEY, safeTheme)
+    localStorage.setItem(WIDGET_OPACITY_KEY, String(safeOpacity))
+    window.YlxyAndroid?.setWidgetPrefs?.(safeTheme, safeOpacity)
+  },
+  syncAppThemeToWidget: (theme: ThemeId): void => {
+    window.YlxyAndroid?.setAppTheme?.(theme)
+  },
+  consumePendingOpenTab: (): 'timetable' | 'academic' | 'todos' | null => {
+    const raw = window.YlxyAndroid?.consumePendingTab?.()
+    if (raw === 'timetable' || raw === 'academic' || raw === 'todos') {
+      return raw
+    }
+    return null
   },
 }
 

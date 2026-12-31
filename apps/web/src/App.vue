@@ -120,6 +120,7 @@ function setTheme(id: ThemeId) {
   localStorage.setItem('ylxy-theme', id)
   localStorage.setItem('ylxy-dark', selected.dark ? '1' : '0')
   if (!selected.dark) localStorage.setItem('ylxy-light-theme', id)
+  api.syncAppThemeToWidget(id)
 }
 
 function toggleDark() {
@@ -235,6 +236,15 @@ async function handleOpenNotice(notificationId: string) {
 onMounted(() => {
   restoreTheme()
   window.__onYlxySafeInsets = applySafeInsets
+  window.__onYlxyOpenTab = (tab: string) => {
+    if (tab === 'timetable' || tab === 'academic' || tab === 'todos') {
+      handleTodayNavigate(tab)
+    }
+  }
+  const pendingTab = api.consumePendingOpenTab()
+  if (pendingTab) {
+    handleTodayNavigate(pendingTab)
+  }
   try {
     const rawInsets = window.YlxyAndroid?.getSafeInsetsJson?.()
     if (rawInsets) {

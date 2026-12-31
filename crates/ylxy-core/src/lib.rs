@@ -398,6 +398,42 @@ mod tests {
         assert!(snap.exists());
     }
 
+    #[tokio::test]
+    async fn test_widget_snapshot_exports_exams_and_pending_todos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("ylxy.db"), [7u8; 32], "test", false).unwrap();
+        let snap = tmp.path().join("widget_timetable.json");
+        let svc = AppService::new(db.clone(), snap.clone());
+
+        svc.sync_all().await.unwrap();
+        let exams = svc.get_exams().unwrap();
+        let todos = svc.get_todos().unwrap();
+        assert!(!exams.is_empty());
+        assert!(!todos.is_empty());
+
+        let parsed: WidgetTimetableSnapshot =
+            serde_json::from_str(&std::fs::read_to_string(&snap).unwrap()).unwrap();
+        assert_eq!(parsed.exams.len(), exams.len());
+        let expected_pending: Vec<_> = todos.iter().filter(|t| !t.completed).collect();
+        assert_eq!(parsed.todos.len(), expected_pending.len());
+        assert!(parsed.todos.iter().all(|wt| expected_pending.iter().any(|t| t.id == wt.id)));
+
+        // Toggle one uncompleted todo to completed -> snapshot updates immediately.
+        let target_id = expected_pending[0].id.clone();
+        svc.toggle_todo(&target_id, true).unwrap();
+        let after_complete: WidgetTimetableSnapshot =
+            serde_json::from_str(&std::fs::read_to_string(&snap).unwrap()).unwrap();
+        assert!(!after_complete.todos.iter().any(|t| t.id == target_id));
+        assert_eq!(after_complete.todos.len(), expected_pending.len() - 1);
+
+        // Toggle back to pending -> reappears in snapshot.
+        svc.toggle_todo(&target_id, false).unwrap();
+        let after_reopen: WidgetTimetableSnapshot =
+            serde_json::from_str(&std::fs::read_to_string(&snap).unwrap()).unwrap();
+        assert!(after_reopen.todos.iter().any(|t| t.id == target_id));
+        assert_eq!(after_reopen.todos.len(), expected_pending.len());
+    }
+
     #[test]
     fn test_circular_whitelist_injection_rejected() {
         use crate::auth::{sanitize_allowed_hosts, validate_auth_url};

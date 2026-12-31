@@ -19,3 +19,9 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Preserve WebView bridge methods and their runtime annotations.
+-keepattributes *Annotation*
+-keepclassmembers class com.ylxy.rust.MainActivity$YlxyAndroidBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

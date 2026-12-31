@@ -309,13 +309,26 @@ export interface BootstrapState {
   moduleStatuses: ModuleSyncStatus[]
 }
 
+export type WidgetThemeId = 'follow_app' | 'mint' | 'sakura' | 'lavender' | 'night'
+
+export interface WidgetPrefs {
+  theme: WidgetThemeId
+  opacity: number
+}
+
 export interface YlxyAndroidBridge {
   openLightAppByToken: (launchToken: string) => string | void
   openExternalByToken?: (launchToken: string) => string | void
   clearWebViewCookies?: () => void
   openAuthWebView: () => void
   refreshWidget: () => void
+  requestPinWidget?: () => string
+  openAppPermissionSettings?: () => string
   getSafeInsetsJson?: () => string
+  setAppTheme?: (themeId: string) => void
+  getWidgetPrefsJson?: () => string
+  setWidgetPrefs?: (themeId: string, opacity: number) => string
+  consumePendingTab?: () => string
 }
 
 declare global {
@@ -324,5 +337,6 @@ declare global {
     YlxyAndroid?: YlxyAndroidBridge
     __onYlxyAuthToken?: (authToken: string) => void
     __onYlxySafeInsets?: (top: number, bottom: number) => void
+    __onYlxyOpenTab?: (tab: string) => void
   }
 }

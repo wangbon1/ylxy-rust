@@ -1,10 +1,19 @@
 package com.ylxy.rust
 
 import android.app.Activity
+import android.app.AppOpsManager
+import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Process
+import android.provider.Settings
+import android.util.Log
+import android.widget.RemoteViews
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -20,6 +29,7 @@ class MainActivity : TauriActivity() {
     private var mainWebView: WebView? = null
     @Volatile private var safeTopDp: Int = 0
     @Volatile private var safeBottomDp: Int = 0
+    @Volatile private var pendingOpenTab: String = ""
 
     private external fun nativeSetMasterKey(keyBytes: ByteArray, keyReset: Boolean, keyBackend: String)
     private external fun nativeStageAuthCookies(
@@ -58,6 +68,7 @@ class MainActivity : TauriActivity() {
 
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        captureOpenTabIntent(intent)
 
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
             val sys = insets.getInsets(
@@ -81,6 +92,33 @@ class MainActivity : TauriActivity() {
             dispatchSafeInsets()
         }
         window.decorView.post { ViewCompat.requestApplyInsets(window.decorView) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureOpenTabIntent(intent)
+        dispatchPendingOpenTab()
+    }
+
+    private fun captureOpenTabIntent(intent: Intent?) {
+        val raw = intent?.getStringExtra(EXTRA_OPEN_TAB)?.trim() ?: return
+        if (raw in ALLOWED_OPEN_TABS) {
+            pendingOpenTab = raw
+        }
+    }
+
+    private fun dispatchPendingOpenTab() {
+        val tab = pendingOpenTab
+        if (tab.isEmpty()) return
+        val wv = mainWebView ?: return
+        val tabLit = JSONObject.quote(tab)
+        wv.post {
+            wv.evaluateJavascript(
+                "window.__onYlxyOpenTab && window.__onYlxyOpenTab($tabLit);",
+                null
+            )
+        }
     }
 
     private fun dispatchSafeInsets() {
@@ -187,9 +225,131 @@ class MainActivity : TauriActivity() {
         fun refreshWidget() {
             TimetableWidgetProvider.triggerRefresh(applicationContext)
         }
+
+        private fun isMiuiShortcutBlocked(): Boolean {
+            return try {
+                val ops = getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+                val method = AppOpsManager::class.java.getMethod(
+                    "checkOpNoThrow",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    String::class.java
+                )
+                val mode = method.invoke(ops, 10017, Process.myUid(), packageName) as? Int
+                mode == AppOpsManager.MODE_IGNORED
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun requestPinWidget(): String {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                return "unsupported:当前系统版本不支持应用内添加，请在桌面长按空白处手动添加"
+            }
+            if (isMiuiShortcutBlocked()) {
+                return "permission:小米/澎湃OS 未开启「桌面快捷方式」权限，系统拦截了添加弹窗。请点击下方「去开启权限」允许后再试"
+            }
+            return try {
+                val mgr = AppWidgetManager.getInstance(applicationContext)
+                val provider = ComponentName(applicationContext, TimetableWidgetProvider::class.java)
+                val supported = mgr.isRequestPinAppWidgetSupported
+                Log.d("YlxyWidget", "pin supported=$supported")
+                if (!supported) {
+                    "unsupported:当前桌面启动器不支持一键添加，请在桌面双指捏合 → 添加小部件 → 底部「Android 小部件」中查找「智慧榆苑轻享」"
+                } else {
+                    var accepted = false
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    runOnUiThread {
+                        accepted = try {
+                            val extras = Bundle().apply {
+                                putParcelable(
+                                    AppWidgetManager.EXTRA_APPWIDGET_PREVIEW,
+                                    RemoteViews(packageName, R.layout.widget_timetable_preview)
+                                )
+                            }
+                            mgr.requestPinAppWidget(provider, extras, null).also {
+                                Log.d("YlxyWidget", "pin result=$it")
+                            }
+                        } catch (err: Exception) {
+                            Log.w("YlxyWidget", "pin failed: ${err.javaClass.simpleName}")
+                            false
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                    latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                    if (accepted) {
+                        "ok"
+                    } else {
+                        "unsupported:系统未允许添加请求，请在手机权限管理中开启「桌面快捷方式」权限，或在桌面「Android 小部件」中手动添加"
+                    }
+                }
+            } catch (_: Exception) {
+                "error:无法唤起系统添加小组件弹窗，请在桌面「Android 小部件」中手动添加"
+            }
+        }
+
+        @JavascriptInterface
+        fun openAppPermissionSettings(): String {
+            return try {
+                runOnUiThread {
+                    val miuiIntent = Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                        putExtra("extra_pkgname", packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try {
+                        startActivity(miuiIntent)
+                    } catch (_: Exception) {
+                        val fallback = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", packageName, null)
+                        ).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        try {
+                            startActivity(fallback)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+                "ok"
+            } catch (_: Exception) {
+                "error:无法打开系统应用权限设置"
+            }
+        }
+
+        @JavascriptInterface
+        fun setAppTheme(themeId: String) {
+            WidgetPrefs.saveAppTheme(applicationContext, themeId)
+            val current = WidgetPrefs.load(applicationContext)
+            if (current.theme == WidgetPrefs.THEME_FOLLOW_APP) {
+                TimetableWidgetProvider.triggerRefresh(applicationContext)
+            }
+        }
+
+        @JavascriptInterface
+        fun getWidgetPrefsJson(): String = WidgetPrefs.toJson(applicationContext)
+
+        @JavascriptInterface
+        fun setWidgetPrefs(themeId: String, opacity: Int): String {
+            WidgetPrefs.saveWidgetPrefs(applicationContext, themeId, opacity)
+            TimetableWidgetProvider.triggerRefresh(applicationContext)
+            return "ok"
+        }
+
+        @JavascriptInterface
+        fun consumePendingTab(): String {
+            val tab = pendingOpenTab
+            pendingOpenTab = ""
+            return if (tab in ALLOWED_OPEN_TABS) tab else ""
+        }
     }
 
     companion object {
+        const val EXTRA_OPEN_TAB = "ylxy_open_tab"
+        private val ALLOWED_OPEN_TABS = setOf("timetable", "academic", "todos")
+
         init {
             System.loadLibrary("ylxy_app_lib")
         }

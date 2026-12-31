@@ -79,6 +79,7 @@ async function toggleTodo(t: TodoItem, event: Event) {
   const next = !t.completed
   try {
     await api.toggleTodo(t.id, next)
+    api.refreshWidget()
     emit('updateTodos', props.todos.map((x) => (x.id === t.id ? { ...x, completed: next } : x)))
   } catch {
     input.checked = t.completed

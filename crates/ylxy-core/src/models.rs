@@ -147,6 +147,31 @@ pub struct WidgetTimetableSnapshot {
     pub updated_at: i64,
     pub section_times: Vec<SectionTime>,
     pub courses: Vec<WidgetCourseItem>,
+    #[serde(default)]
+    pub exams: Vec<WidgetExamItem>,
+    #[serde(default)]
+    pub todos: Vec<WidgetTodoItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetExamItem {
+    pub id: String,
+    pub course_name: String,
+    pub exam_date: String,
+    pub start_time: String,
+    pub end_time: String,
+    pub location: String,
+    pub seat_no: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetTodoItem {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    pub due_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
