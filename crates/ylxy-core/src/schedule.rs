@@ -1,4 +1,4 @@
-use chrono::{Datelike, Duration, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Timelike};
 
 use crate::models::{Course, Exam, SectionTime, Term};
 
@@ -35,7 +35,9 @@ pub fn is_active_in_week(weeks_bitmap: u32, week: u8) -> bool {
 
 /// Compute human-readable week expression, e.g. `1-16周` or `1-15周(单)`.
 pub fn format_weeks_bitmap(weeks_bitmap: u32) -> String {
-    let weeks: Vec<u8> = (1..=30).filter(|&w| is_active_in_week(weeks_bitmap, w)).collect();
+    let weeks: Vec<u8> = (1..=30)
+        .filter(|&w| is_active_in_week(weeks_bitmap, w))
+        .collect();
     if weeks.is_empty() {
         return "未排周次".to_string();
     }
@@ -164,43 +166,205 @@ pub fn export_exams_to_ics(exams: &[Exam]) -> String {
         "VERSION:2.0".to_string(),
         "PRODID:-//YLXY Rust//Campus Exam Schedule//ZH".to_string(),
         "CALSCALE:GREGORIAN".to_string(),
+        "X-WR-TIMEZONE:Asia/Shanghai".to_string(),
         "X-WR-CALNAME:智慧榆苑考试安排".to_string(),
     ];
 
     for exam in exams {
-        let date_compact = exam.exam_date.replace('-', "");
-        let start_compact = exam.start_time.replace(':', "");
-        let end_compact = exam.end_time.replace(':', "");
-        let uid = format!("{}@ylxy-rust.local", exam.id);
+        let Ok(date) = NaiveDate::parse_from_str(&exam.exam_date, "%Y-%m-%d") else {
+            continue;
+        };
+        let uid = format!("{}@ylxy-rust.local", escape_ics(&exam.id));
         let desc = if exam.seat_no.is_empty() {
             exam.note.clone()
         } else {
-            format!("座位号: {} {}", exam.seat_no, exam.note).trim().to_string()
+            format!("座位号: {} {}", exam.seat_no, exam.note)
+                .trim()
+                .to_string()
         };
 
         lines.push("BEGIN:VEVENT".to_string());
         lines.push(format!("UID:{uid}"));
-        lines.push(format!("DTSTART;TZID=Asia/Shanghai:{date_compact}T{start_compact}00"));
-        lines.push(format!("DTEND;TZID=Asia/Shanghai:{date_compact}T{end_compact}00"));
+        lines.push(ics_stamp());
+        let start = parse_ics_time(&exam.start_time);
+        let mut timed = false;
+        if let Some(start) = start {
+            let end = parse_ics_time(&exam.end_time)
+                .filter(|end| *end > start)
+                .unwrap_or_else(|| {
+                    let candidate = start + Duration::hours(2);
+                    if candidate <= start {
+                        NaiveTime::from_hms_opt(23, 59, 0).unwrap()
+                    } else {
+                        candidate
+                    }
+                });
+            if end > start {
+                lines.push(format!(
+                    "DTSTART;TZID=Asia/Shanghai:{}T{}",
+                    date.format("%Y%m%d"),
+                    start.format("%H%M%S")
+                ));
+                lines.push(format!(
+                    "DTEND;TZID=Asia/Shanghai:{}T{}",
+                    date.format("%Y%m%d"),
+                    end.format("%H%M%S")
+                ));
+                timed = true;
+            }
+        }
+        if !timed {
+            let Some(next) = date.succ_opt() else {
+                lines.pop();
+                lines.pop();
+                lines.pop();
+                continue;
+            };
+            lines.push(format!("DTSTART;VALUE=DATE:{}", date.format("%Y%m%d")));
+            lines.push(format!("DTEND;VALUE=DATE:{}", next.format("%Y%m%d")));
+        }
         lines.push(format!("SUMMARY:考试：{}", escape_ics(&exam.course_name)));
         lines.push(format!("LOCATION:{}", escape_ics(&exam.location)));
         if !desc.is_empty() {
             lines.push(format!("DESCRIPTION:{}", escape_ics(&desc)));
         }
-        lines.push("BEGIN:VALARM".to_string());
-        lines.push("TRIGGER:-PT60M".to_string());
-        lines.push("ACTION:DISPLAY".to_string());
-        lines.push(format!("DESCRIPTION:即将开始：{}", escape_ics(&exam.course_name)));
-        lines.push("END:VALARM".to_string());
+        if timed {
+            lines.push("BEGIN:VALARM".to_string());
+            lines.push("TRIGGER:-PT60M".to_string());
+            lines.push("ACTION:DISPLAY".to_string());
+            lines.push(format!(
+                "DESCRIPTION:即将开始：{}",
+                escape_ics(&exam.course_name)
+            ));
+            lines.push("END:VALARM".to_string());
+        }
         lines.push("END:VEVENT".to_string());
     }
 
     lines.push("END:VCALENDAR".to_string());
-    lines.join("\r\n") + "\r\n"
+    serialize_ics(&lines)
+}
+
+fn parse_ics_time(s: &str) -> Option<NaiveTime> {
+    NaiveTime::parse_from_str(s.trim(), "%H:%M")
+        .or_else(|_| NaiveTime::parse_from_str(s.trim(), "%H:%M:%S"))
+        .ok()
+}
+
+fn ics_stamp() -> String {
+    format!("DTSTAMP:{}", chrono::Utc::now().format("%Y%m%dT%H%M%SZ"))
+}
+
+/// Export each active teaching day independently for calendar interoperability.
+pub fn export_timetable_to_ics(
+    term: &Term,
+    courses: &[Course],
+    section_times: &[SectionTime],
+    remind_minutes: Option<u16>,
+) -> String {
+    let reminder = match remind_minutes.unwrap_or(15) {
+        m @ (0 | 10 | 15 | 30) => m,
+        _ => 15,
+    };
+    let mut lines = vec![
+        "BEGIN:VCALENDAR".to_string(),
+        "VERSION:2.0".to_string(),
+        "PRODID:-//YLXY Rust//Campus Timetable//ZH".to_string(),
+        "CALSCALE:GREGORIAN".to_string(),
+        "X-WR-TIMEZONE:Asia/Shanghai".to_string(),
+        format!("X-WR-CALNAME:{}", escape_ics(&term.label)),
+    ];
+    for course in courses {
+        if !(1..=7).contains(&course.day_of_week) || course.section_span == 0 {
+            continue;
+        }
+        let Some(last) = course.start_section.checked_add(course.section_span - 1) else {
+            continue;
+        };
+        let Some(start) = section_times
+            .iter()
+            .find(|s| s.section == course.start_section)
+            .and_then(|s| parse_ics_time(&s.start))
+        else {
+            continue;
+        };
+        let Some(end) = section_times
+            .iter()
+            .find(|s| s.section == last)
+            .and_then(|s| parse_ics_time(&s.end))
+        else {
+            continue;
+        };
+        if end <= start || start.nanosecond() != 0 || end.nanosecond() != 0 {
+            continue;
+        }
+        for week in 1..=term.total_weeks {
+            if !is_active_in_week(course.weeks_bitmap, week) {
+                continue;
+            }
+            let Some(date) = date_for_week_day(term, week, course.day_of_week) else {
+                continue;
+            };
+            lines.push("BEGIN:VEVENT".to_string());
+            lines.push(format!(
+                "UID:tt-{}-w{week}@ylxy-rust.local",
+                escape_ics(&course.id)
+            ));
+            lines.push(ics_stamp());
+            lines.push(format!(
+                "DTSTART;TZID=Asia/Shanghai:{}T{}",
+                date.format("%Y%m%d"),
+                start.format("%H%M%S")
+            ));
+            lines.push(format!(
+                "DTEND;TZID=Asia/Shanghai:{}T{}",
+                date.format("%Y%m%d"),
+                end.format("%H%M%S")
+            ));
+            lines.push(format!("SUMMARY:{}", escape_ics(&course.name)));
+            lines.push(format!("LOCATION:{}", escape_ics(&course.location)));
+            if !course.teacher.is_empty() || !course.note.is_empty() {
+                lines.push(format!(
+                    "DESCRIPTION:{}",
+                    escape_ics(&format!("{}\n{}", course.teacher, course.note))
+                ));
+            }
+            if reminder != 0 {
+                lines.push("BEGIN:VALARM".to_string());
+                lines.push(format!("TRIGGER:-PT{reminder}M"));
+                lines.push("ACTION:DISPLAY".to_string());
+                lines.push(format!("DESCRIPTION:{}", escape_ics(&course.name)));
+                lines.push("END:VALARM".to_string());
+            }
+            lines.push("END:VEVENT".to_string());
+        }
+    }
+    lines.push("END:VCALENDAR".to_string());
+    serialize_ics(&lines)
+}
+
+// RFC 5545 content lines are folded at 75 octets without splitting UTF-8.
+fn serialize_ics(lines: &[String]) -> String {
+    let mut output = String::new();
+    for line in lines {
+        let mut width = 0;
+        for ch in line.chars() {
+            if width + ch.len_utf8() > 75 {
+                output.push_str("\r\n ");
+                width = 1;
+            }
+            output.push(ch);
+            width += ch.len_utf8();
+        }
+        output.push_str("\r\n");
+    }
+    output
 }
 
 fn escape_ics(s: &str) -> String {
-    s.replace('\\', "\\\\")
+    s.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\\', "\\\\")
         .replace(';', "\\;")
         .replace(',', "\\,")
         .replace('\n', "\\n")

@@ -29,6 +29,36 @@ const COOKIE_AAD_VERSION_LEGACY: i32 = 0;
 const COOKIE_AAD_VERSION_V1: i32 = 1;
 const COOKIE_AAD_VERSION_V2: i32 = 2;
 
+fn is_reserved_local_id(id: &str) -> bool {
+    id.get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("local:"))
+}
+
+fn validate_local_id(id: &str) -> CoreResult<()> {
+    if !id.starts_with("local:")
+        || id.len() <= 6
+        || id.len() > 100
+        || !id[6..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(CoreError::InvalidInput("仅允许操作本地自建记录".into()));
+    }
+    Ok(())
+}
+
+fn local_id() -> String {
+    format!("local:{:032x}", rand::random::<u128>())
+}
+
+fn required_local_text(value: &str) -> CoreResult<&str> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().count() > 200 {
+        return Err(CoreError::InvalidInput("名称须为 1 至 200 个字符".into()));
+    }
+    Ok(value)
+}
+
 /// Thread-safe SQLite repository with OS-backed external master key (`AndroidKeyStore` / `DPAPI`).
 #[derive(Clone)]
 pub struct Database {
@@ -601,6 +631,12 @@ impl Database {
         cache_mode: Option<&str>,
         synced_at: i64,
     ) -> CoreResult<usize> {
+        // Reserve the local namespace even for malformed provider responses.
+        if exams.is_some_and(|rows| rows.iter().any(|r| is_reserved_local_id(&r.id)))
+            || todos.is_some_and(|rows| rows.iter().any(|r| is_reserved_local_id(&r.id)))
+        {
+            return Err(CoreError::InvalidInput("同步数据使用了保留的本地 ID".into()));
+        }
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
 
@@ -716,7 +752,7 @@ impl Database {
 
         // Exams (only replace when supported / provided; preserve cached exams otherwise)
         if let Some(exams) = exams {
-            tx.execute("DELETE FROM exams", [])?;
+            tx.execute("DELETE FROM exams WHERE id NOT LIKE 'local:%'", [])?;
             for e in exams {
                 tx.execute(
                     "INSERT INTO exams (id, term_id, course_name, exam_date, start_time, end_time, location, seat_no, note)
@@ -839,7 +875,7 @@ impl Database {
                 let mut existing_by_id: HashMap<String, bool> = HashMap::new();
                 let mut existing_by_title_due: HashMap<(String, String), bool> = HashMap::new();
                 {
-                    let mut stmt = tx.prepare("SELECT id, title, due_at, completed FROM todos")?;
+                    let mut stmt = tx.prepare("SELECT id, title, due_at, completed FROM todos WHERE id NOT LIKE 'local:%'")?;
                     let rows = stmt.query_map([], |r| {
                         Ok((
                             r.get::<_, String>(0)?,
@@ -863,7 +899,7 @@ impl Database {
                         }
                     }
                 }
-                tx.execute("DELETE FROM todos", [])?;
+                tx.execute("DELETE FROM todos WHERE id NOT LIKE 'local:%'", [])?;
                 for t in todos {
                     let completed = existing_by_id
                         .get(&t.id)
@@ -1132,6 +1168,104 @@ impl Database {
     pub fn mark_scores_seen(&self) -> CoreResult<()> {
         let conn = self.lock()?;
         conn.execute("UPDATE scores SET is_new = 0 WHERE is_new != 0", [])?;
+        Ok(())
+    }
+
+    pub fn save_local_exam(&self, exam: &Exam) -> CoreResult<()> {
+        let name = required_local_text(&exam.course_name)?;
+        if chrono::NaiveDate::parse_from_str(&exam.exam_date, "%Y-%m-%d").is_err()
+            || [&exam.start_time, &exam.end_time]
+                .iter()
+                .any(|t| !t.is_empty() && chrono::NaiveTime::parse_from_str(t, "%H:%M").is_err())
+            || (!exam.start_time.is_empty()
+                && !exam.end_time.is_empty()
+                && exam.end_time < exam.start_time)
+            || [&exam.location, &exam.seat_no, &exam.note]
+                .iter()
+                .any(|s| s.chars().count() > 1000)
+        {
+            return Err(CoreError::InvalidInput("考试日期、时间或备注无效".into()));
+        }
+        let conn = self.lock()?;
+        if exam.id.is_empty() {
+            conn.execute(
+                "INSERT INTO exams (id, term_id, course_name, exam_date, start_time, end_time, location, seat_no, note)
+                 VALUES (?1, 'local', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![local_id(), name, exam.exam_date, exam.start_time, exam.end_time, exam.location.trim(), exam.seat_no.trim(), exam.note.trim()],
+            )?;
+        } else {
+            validate_local_id(&exam.id)?;
+            let count = conn.execute(
+                "UPDATE exams SET course_name=?2, exam_date=?3, start_time=?4, end_time=?5,
+                 location=?6, seat_no=?7, note=?8 WHERE id=?1 AND id LIKE 'local:%'",
+                params![
+                    exam.id,
+                    name,
+                    exam.exam_date,
+                    exam.start_time,
+                    exam.end_time,
+                    exam.location.trim(),
+                    exam.seat_no.trim(),
+                    exam.note.trim()
+                ],
+            )?;
+            if count == 0 {
+                return Err(CoreError::InvalidInput("本地考试不存在".into()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn save_local_todo(&self, todo: &TodoItem) -> CoreResult<()> {
+        let title = required_local_text(&todo.title)?;
+        let category = required_local_text(&todo.category)?;
+        if todo.due_at.as_ref().is_some_and(|s| {
+            chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").is_err()
+                && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_err()
+        }) {
+            return Err(CoreError::InvalidInput("截止时间格式无效".into()));
+        }
+        let conn = self.lock()?;
+        if todo.id.is_empty() {
+            conn.execute(
+                "INSERT INTO todos (id, source, title, category, completed, due_at, target_url)
+                 VALUES (?1, '本地自建', ?2, ?3, 0, ?4, '')",
+                params![local_id(), title, category, todo.due_at],
+            )?;
+        } else {
+            validate_local_id(&todo.id)?;
+            let count = conn.execute(
+                "UPDATE todos SET title=?2, category=?3, due_at=?4 WHERE id=?1 AND id LIKE 'local:%'",
+                params![todo.id, title, category, todo.due_at],
+            )?;
+            if count == 0 {
+                return Err(CoreError::InvalidInput("本地待办不存在".into()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn delete_local_exam(&self, id: &str) -> CoreResult<()> {
+        validate_local_id(id)?;
+        let count = self.lock()?.execute(
+            "DELETE FROM exams WHERE id=?1 AND id LIKE 'local:%'",
+            params![id],
+        )?;
+        if count == 0 {
+            return Err(CoreError::InvalidInput("本地考试不存在".into()));
+        }
+        Ok(())
+    }
+
+    pub fn delete_local_todo(&self, id: &str) -> CoreResult<()> {
+        validate_local_id(id)?;
+        let count = self.lock()?.execute(
+            "DELETE FROM todos WHERE id=?1 AND id LIKE 'local:%'",
+            params![id],
+        )?;
+        if count == 0 {
+            return Err(CoreError::InvalidInput("本地待办不存在".into()));
+        }
         Ok(())
     }
 
@@ -1529,9 +1663,9 @@ impl Database {
             "DELETE FROM terms;
              DELETE FROM courses;
              DELETE FROM scores;
-             DELETE FROM exams;
+             DELETE FROM exams WHERE id NOT LIKE 'local:%';
              DELETE FROM notifications;
-             DELETE FROM todos;
+             DELETE FROM todos WHERE id NOT LIKE 'local:%';
              DELETE FROM light_apps;
              DELETE FROM module_sync_state;
              DELETE FROM meta WHERE key IN ('last_sync_at', 'widget_updated_at', 'section_times_json', 'cache_mode');",

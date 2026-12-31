@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { Exam, GpaScale, GpaSummary, ModuleSyncStatus, ProviderMode, Score } from '../types'
-import { api } from '../api/client'
+import { api, downloadOrShareIcs } from '../api/client'
 import MikuIcons from '../components/MikuIcons.vue'
 import MikuDecor from '../components/MikuDecor.vue'
 
@@ -17,10 +17,52 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'toast', msg: string, kind?: 'info' | 'error'): void
   (e: 'scoresUpdated', items: Score[]): void
+  (e: 'examsUpdated', items: Exam[]): void
   (e: 'sync'): void
 }>()
 
 const subTab = ref<'scores' | 'exams'>('scores')
+const examForm = ref<Exam | null>(null)
+const examBusy = ref(false)
+const deleteExamId = ref('')
+
+function editExam(exam?: Exam) {
+  examForm.value = exam ? { ...exam } : {
+    id: '', termId: 'local', courseName: '', examDate: '', startTime: '',
+    endTime: '', location: '', seatNo: '', note: '',
+  }
+}
+
+async function saveExam() {
+  if (!examForm.value || examBusy.value) return
+  examBusy.value = true
+  try {
+    const form = examForm.value
+    emit('examsUpdated', await api.saveLocalExam({ ...form, id: form.id || undefined }))
+    api.refreshWidget()
+    examForm.value = null
+  } catch (err) {
+    emit('toast', '保存考试失败：' + String(err), 'error')
+  } finally {
+    examBusy.value = false
+  }
+}
+
+async function deleteExam(id: string) {
+  if (examBusy.value) return
+  if (deleteExamId.value !== id) { deleteExamId.value = id; return }
+  examBusy.value = true
+  try {
+    emit('examsUpdated', await api.deleteLocalExam(id))
+    api.refreshWidget()
+    deleteExamId.value = ''
+    if (examForm.value?.id === id) examForm.value = null
+  } catch (err) {
+    emit('toast', '删除考试失败：' + String(err), 'error')
+  } finally {
+    examBusy.value = false
+  }
+}
 const scale = ref<GpaScale>(props.initialGpa.scale || 'standard4')
 const selectedTerm = ref<string>('all')
 const excludedIds = ref<string[]>([])
@@ -125,14 +167,8 @@ function daysUntil(dateStr: string): string {
 async function handleExportIcs() {
   try {
     const ics = await api.exportExamsIcs()
-    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'ylxy-exams.ics'
-    a.click()
-    URL.revokeObjectURL(url)
-    emit('toast', '已导出考试日历 ylxy-exams.ics')
+    downloadOrShareIcs('ylxy-exams.ics', ics)
+    emit('toast', '考试日历已交给下载或分享')
   } catch (err) {
     emit('toast', (err as Error).message)
   }
@@ -379,6 +415,34 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
 
     <!-- Exams -->
     <template v-else>
+      <button v-if="!examForm" type="button" class="chip" @click="editExam()">新建本地考试</button>
+      <form v-else class="glass-panel rounded-2xl p-3 grid gap-3 min-w-0 sm:grid-cols-2" @submit.prevent="saveExam">
+        <label class="min-w-0 text-xs">课程名称
+          <input v-model="examForm.courseName" required maxlength="200" class="glass-input w-full min-w-0 rounded-xl p-2" />
+        </label>
+        <label class="min-w-0 text-xs">考试日期
+          <input v-model="examForm.examDate" type="date" required class="glass-input w-full min-w-0 rounded-xl p-2" />
+        </label>
+        <label class="min-w-0 text-xs">开始时间
+          <input v-model="examForm.startTime" type="time" class="glass-input w-full min-w-0 rounded-xl p-2" />
+        </label>
+        <label class="min-w-0 text-xs">结束时间
+          <input v-model="examForm.endTime" type="time" class="glass-input w-full min-w-0 rounded-xl p-2" />
+        </label>
+        <label class="min-w-0 text-xs">地点
+          <input v-model="examForm.location" maxlength="1000" class="glass-input w-full min-w-0 rounded-xl p-2" />
+        </label>
+        <label class="min-w-0 text-xs">座位
+          <input v-model="examForm.seatNo" maxlength="1000" class="glass-input w-full min-w-0 rounded-xl p-2" />
+        </label>
+        <label class="min-w-0 text-xs">备注
+          <input v-model="examForm.note" maxlength="1000" class="glass-input w-full min-w-0 rounded-xl p-2" />
+        </label>
+        <div class="flex flex-wrap items-end gap-2">
+          <button type="submit" class="chip" :disabled="examBusy">保存考试</button>
+          <button type="button" class="chip" @click="examForm = null">取消</button>
+        </div>
+      </form>
       <div
         v-if="examsStatus?.status === 'unsupported'"
         class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#F59E0B]"
@@ -434,6 +498,13 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
             </span>
           </div>
           <div v-if="ex.note" class="text-[11px] text-[#3B5B64] dark:text-[#9CC7CC]">{{ ex.note }}</div>
+          <div v-if="ex.id.startsWith('local:')" class="flex flex-wrap gap-2">
+            <span class="chip">本地自建</span>
+            <button type="button" class="chip" @click="editExam(ex)">编辑</button>
+            <button type="button" class="chip" :disabled="examBusy" @click="deleteExam(ex.id)">
+              {{ deleteExamId === ex.id ? '确认删除' : '删除' }}
+            </button>
+          </div>
         </div>
       </div>
       <div

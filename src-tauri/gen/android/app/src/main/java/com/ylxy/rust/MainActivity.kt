@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AppOpsManager
 import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -20,8 +21,10 @@ import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
+import java.io.File
 import kotlin.math.ceil
 
 class MainActivity : TauriActivity() {
@@ -138,6 +141,40 @@ class MainActivity : TauriActivity() {
      * - Light-App launches pass only a single-use opaque `launchToken` redeemed over JNI inside Rust.
      */
     inner class YlxyAndroidBridge {
+        @JavascriptInterface
+        fun shareIcsFile(filename: String, content: String): String {
+            if (!Regex("^[a-zA-Z0-9._-]{1,64}\\.ics$").matches(filename) || filename.contains("..")) {
+                return "error:文件名无效"
+            }
+            if (!content.startsWith("BEGIN:VCALENDAR") || content.toByteArray(Charsets.UTF_8).size > 2 * 1024 * 1024) {
+                return "error:日历内容无效或超过大小限制"
+            }
+            if (isFinishing || isDestroyed) return "error:当前页面已关闭"
+            return try {
+                val dir = File(cacheDir, "ics")
+                if (!dir.exists() && !dir.mkdirs()) return "error:无法创建日历目录"
+                val file = File(dir, filename)
+                file.writeText(content, Charsets.UTF_8)
+                val uri = FileProvider.getUriForFile(applicationContext, "$packageName.fileprovider", file)
+                runOnUiThread {
+                    try {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/calendar"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            clipData = ClipData.newUri(contentResolver, "日历", uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(send, "分享日历"))
+                    } catch (err: Exception) {
+                        Log.w("YlxyCalendar", "分享失败: ${err.javaClass.simpleName}")
+                    }
+                }
+                "ok"
+            } catch (_: Exception) {
+                "error:无法准备日历分享"
+            }
+        }
+
         @JavascriptInterface
         fun getSafeInsetsJson(): String = """{"top":$safeTopDp,"bottom":$safeBottomDp}"""
 

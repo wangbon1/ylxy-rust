@@ -29,7 +29,7 @@ use crate::public_services::{
     mock_school_intro_module, mock_ywtb_catalog, parse_jwxt_free_classrooms_json,
     search_library_catalog_live, CAMPUS_DIRECTORY_CACHED_SOURCE_LABEL, CAMPUS_DIRECTORY_URL,
 };
-use crate::schedule::{current_week_for_term, export_exams_to_ics};
+use crate::schedule::{current_week_for_term, export_exams_to_ics, export_timetable_to_ics};
 
 const CAMPUS_DIRECTORY_CACHE_KEY: &str = "campus_directory_cache_json";
 
@@ -197,7 +197,7 @@ impl AppService {
         }
         let deleted = self.db.purge_mock_rows()?;
         if deleted > 0 && self.db.list_courses(None)?.is_empty() {
-            let _ = std::fs::remove_file(&self.widget_snapshot_path);
+            self.refresh_or_remove_empty_snapshot()?;
         }
         Ok(deleted)
     }
@@ -836,9 +836,60 @@ impl AppService {
         self.db.list_exams()
     }
 
+    fn refresh_or_remove_empty_snapshot(&self) -> CoreResult<()> {
+        let has_local = self
+            .db
+            .list_exams()?
+            .iter()
+            .any(|e| e.id.starts_with("local:"))
+            || self
+                .db
+                .list_todos()?
+                .iter()
+                .any(|t| t.id.starts_with("local:"));
+        if has_local {
+            self.db
+                .write_widget_timetable_snapshot(&self.widget_snapshot_path)?;
+        } else {
+            let _ = std::fs::remove_file(&self.widget_snapshot_path);
+        }
+        Ok(())
+    }
+
+    pub fn save_local_exam(&self, exam: &Exam) -> CoreResult<Vec<Exam>> {
+        self.db.save_local_exam(exam)?;
+        self.db
+            .write_widget_timetable_snapshot(&self.widget_snapshot_path)?;
+        self.db.list_exams()
+    }
+
+    pub fn delete_local_exam(&self, id: &str) -> CoreResult<Vec<Exam>> {
+        self.db.delete_local_exam(id)?;
+        self.db
+            .write_widget_timetable_snapshot(&self.widget_snapshot_path)?;
+        self.db.list_exams()
+    }
+
     pub fn export_exams_ics(&self) -> CoreResult<String> {
         let exams = self.db.list_exams()?;
         Ok(export_exams_to_ics(&exams))
+    }
+
+    pub fn export_timetable_ics(
+        &self,
+        term_id: Option<&str>,
+        remind_minutes: Option<u16>,
+    ) -> CoreResult<String> {
+        let timetable = self.get_timetable(term_id)?;
+        let term = timetable.term.as_ref().ok_or_else(|| {
+            crate::error::CoreError::InvalidInput("未找到学期".into())
+        })?;
+        Ok(export_timetable_to_ics(
+            term,
+            &timetable.courses,
+            &timetable.section_times,
+            remind_minutes,
+        ))
     }
 
     pub fn get_notifications(&self) -> CoreResult<Vec<NotificationItem>> {
@@ -850,6 +901,20 @@ impl AppService {
     }
 
     pub fn get_todos(&self) -> CoreResult<Vec<TodoItem>> {
+        self.db.list_todos()
+    }
+
+    pub fn save_local_todo(&self, todo: &TodoItem) -> CoreResult<Vec<TodoItem>> {
+        self.db.save_local_todo(todo)?;
+        self.db
+            .write_widget_timetable_snapshot(&self.widget_snapshot_path)?;
+        self.db.list_todos()
+    }
+
+    pub fn delete_local_todo(&self, id: &str) -> CoreResult<Vec<TodoItem>> {
+        self.db.delete_local_todo(id)?;
+        self.db
+            .write_widget_timetable_snapshot(&self.widget_snapshot_path)?;
         self.db.list_todos()
     }
 
@@ -1240,7 +1305,7 @@ impl AppService {
         self.mode_epoch.fetch_add(1, Ordering::SeqCst);
         self.db.clear_cache()?;
         let _ = self.db.delete_meta(CAMPUS_DIRECTORY_CACHE_KEY);
-        let _ = std::fs::remove_file(&self.widget_snapshot_path);
+        self.refresh_or_remove_empty_snapshot()?;
         Ok(())
     }
 }

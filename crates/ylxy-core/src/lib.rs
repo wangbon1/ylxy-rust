@@ -306,6 +306,69 @@ mod tests {
     }
 
     #[test]
+    fn timetable_calendar_expands_weeks_and_reminders() {
+        let term = Term {
+            term_id: "t".into(),
+            label: "测试".into(),
+            start_date: "2027-01-04".into(),
+            total_weeks: 6,
+            is_current: true,
+        };
+        let course = Course {
+            id: "c".into(),
+            term_id: "t".into(),
+            name: "课程\r\nBEGIN:BAD".into(),
+            teacher: "".into(),
+            location: "".into(),
+            day_of_week: 2,
+            start_section: 1,
+            section_span: 2,
+            weeks_bitmap: schedule::bitmap_from_weeks(&[1, 3, 6]),
+            color_index: 0,
+            note: "".into(),
+        };
+        let times = vec![
+            SectionTime { section: 1, start: "08:00".into(), end: "08:45".into() },
+            SectionTime { section: 2, start: "08:55".into(), end: "09:40".into() },
+        ];
+        let ics = schedule::export_timetable_to_ics(&term, std::slice::from_ref(&course), &times, None);
+        assert_eq!(ics.matches("BEGIN:VEVENT").count(), 3);
+        for (week, date) in [(1, "20270105"), (3, "20270119"), (6, "20270209")] {
+            assert!(ics.contains(&format!("UID:tt-c-w{week}@ylxy-rust.local")));
+            assert!(ics.contains(&format!("DTSTART;TZID=Asia/Shanghai:{date}T080000")));
+        }
+        assert_eq!(ics.matches("TRIGGER:-PT15M").count(), 3);
+        assert!(!ics.contains("\r\nBEGIN:BAD"));
+        assert!(ics.contains("SUMMARY:课程\\nBEGIN:BAD"));
+        let no_alarm = schedule::export_timetable_to_ics(&term, std::slice::from_ref(&course), &times, Some(0));
+        assert!(!no_alarm.contains("VALARM"));
+        let mut even = course;
+        even.weeks_bitmap = schedule::bitmap_from_range(2, 6, 2);
+        let ics = schedule::export_timetable_to_ics(&term, &[even], &times, Some(30));
+        assert_eq!(ics.matches("BEGIN:VEVENT").count(), 3);
+        assert!(ics.contains("20270112T080000"));
+        assert!(ics.contains("20270126T080000"));
+        assert!(ics.contains("TRIGGER:-PT30M"));
+    }
+
+    #[test]
+    fn exam_calendar_without_time_is_all_day() {
+        let exam = Exam {
+            id: "local".into(), term_id: "local".into(), course_name: "考试".into(),
+            exam_date: "2028-02-29".into(), start_time: "".into(), end_time: "".into(),
+            location: "".into(), seat_no: "".into(), note: "".into(),
+        };
+        let ics = export_exams_to_ics(std::slice::from_ref(&exam));
+        assert!(ics.contains("DTSTART;VALUE=DATE:20280229\r\n"));
+        assert!(ics.contains("DTEND;VALUE=DATE:20280301\r\n"));
+        assert!(!ics.contains("VALARM"));
+        let mut timed = exam;
+        timed.start_time = "22:30".into();
+        let ics = export_exams_to_ics(&[timed]);
+        assert!(ics.contains("DTEND;TZID=Asia/Shanghai:20280229T235900"));
+    }
+
+    #[test]
     fn test_cas_html_parser_live_shape() {
         let html = r#"
             <form id="fm1" action="/lyuapServer/login;jsessionid=ABC">
@@ -432,6 +495,116 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&snap).unwrap()).unwrap();
         assert!(after_reopen.todos.iter().any(|t| t.id == target_id));
         assert_eq!(after_reopen.todos.len(), expected_pending.len());
+    }
+
+    #[tokio::test]
+    async fn test_local_records_survive_sync_and_clear_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("ylxy.db"), [7u8; 32], "test", false).unwrap();
+        let snapshot = tmp.path().join("widget_timetable.json");
+        let svc = AppService::new(db.clone(), snapshot.clone());
+        let exam = Exam {
+            id: String::new(),
+            term_id: String::new(),
+            course_name: "自建考试".into(),
+            exam_date: "2030-05-10".into(),
+            start_time: "09:00".into(),
+            end_time: "10:00".into(),
+            location: "A101".into(),
+            seat_no: String::new(),
+            note: String::new(),
+        };
+        let todo = TodoItem {
+            id: String::new(),
+            source: String::new(),
+            title: "自建待办".into(),
+            category: "个人".into(),
+            completed: false,
+            due_at: Some("2030-05-09T12:00".into()),
+            target_url: String::new(),
+        };
+        let exams = svc.save_local_exam(&exam).unwrap();
+        let exam_id = exams
+            .iter()
+            .find(|e| e.id.starts_with("local:"))
+            .unwrap()
+            .id
+            .clone();
+        let todos = svc.save_local_todo(&todo).unwrap();
+        let todo_id = todos
+            .iter()
+            .find(|t| t.id.starts_with("local:"))
+            .unwrap()
+            .id
+            .clone();
+        svc.sync_all().await.unwrap();
+        let remote_exam = svc
+            .get_exams()
+            .unwrap()
+            .into_iter()
+            .find(|e| !e.id.starts_with("local:"));
+        let remote_todo = svc
+            .get_todos()
+            .unwrap()
+            .into_iter()
+            .find(|t| !t.id.starts_with("local:"));
+        if let Some(remote) = remote_exam {
+            assert!(svc.delete_local_exam(&remote.id).is_err());
+        }
+        if let Some(remote) = remote_todo {
+            assert!(svc.delete_local_todo(&remote.id).is_err());
+        }
+        db.apply_partial_sync_tx(
+            None,
+            None,
+            Some(&[]),
+            None,
+            Some(&[]),
+            None,
+            &[],
+            Some("ylu_web"),
+            0,
+        )
+        .unwrap();
+        assert!(svc.get_exams().unwrap().iter().any(|e| e.id == exam_id));
+        assert!(svc.get_todos().unwrap().iter().any(|t| t.id == todo_id));
+        for clear in [false, true] {
+            if clear {
+                svc.clear_cache().unwrap();
+            }
+            assert!(svc.get_exams().unwrap().iter().any(|e| e.id == exam_id));
+            assert!(svc.get_todos().unwrap().iter().any(|t| t.id == todo_id));
+            let widget: WidgetTimetableSnapshot =
+                serde_json::from_str(&std::fs::read_to_string(&snapshot).unwrap()).unwrap();
+            assert!(widget.exams.iter().any(|e| e.id == exam_id));
+            assert!(widget.todos.iter().any(|t| t.id == todo_id));
+        }
+        assert!(svc.delete_local_exam("remote:1").is_err());
+        assert!(svc.delete_local_todo("remote:1").is_err());
+        let mut edited = exam;
+        edited.id = exam_id.clone();
+        edited.course_name = "修改考试".into();
+        svc.save_local_exam(&edited).unwrap();
+        assert!(svc
+            .get_exams()
+            .unwrap()
+            .iter()
+            .any(|e| e.id == exam_id && e.course_name == "修改考试"));
+        let mut edited = todo;
+        edited.id = todo_id.clone();
+        edited.title = "修改待办".into();
+        svc.save_local_todo(&edited).unwrap();
+        assert!(svc
+            .get_todos()
+            .unwrap()
+            .iter()
+            .any(|t| t.id == todo_id && t.title == "修改待办"));
+        svc.delete_local_exam(&exam_id).unwrap();
+        svc.delete_local_todo(&todo_id).unwrap();
+        let widget: WidgetTimetableSnapshot =
+            serde_json::from_str(&std::fs::read_to_string(snapshot).unwrap()).unwrap();
+        assert!(!widget.exams.iter().any(|e| e.id == exam_id));
+        assert!(!widget.todos.iter().any(|t| t.id == todo_id));
     }
 
     #[test]

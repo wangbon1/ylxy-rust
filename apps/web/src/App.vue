@@ -489,6 +489,7 @@ onMounted(() => {
             @sync="handleSync(false)"
             @toast="showToast"
             @scores-updated="(items) => (state!.scores = items)"
+            @exams-updated="(items) => (state!.exams = items)"
           />
           <PortalView
             v-else-if="activeTab === 'portal'"

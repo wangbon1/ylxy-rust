@@ -112,6 +112,9 @@ export interface TodoItem {
   targetUrl: string
 }
 
+export type LocalTodoInput = Pick<TodoItem, 'title' | 'category' | 'dueAt'> & { id?: string }
+export type LocalExamInput = Pick<Exam, 'courseName' | 'examDate' | 'startTime' | 'endTime' | 'location' | 'seatNo' | 'note'> & { id?: string }
+
 export interface LightApp {
   id: string
   title: string
@@ -317,6 +320,7 @@ export interface WidgetPrefs {
 }
 
 export interface YlxyAndroidBridge {
+  shareIcsFile?: (filename: string, content: string) => string
   openLightAppByToken: (launchToken: string) => string | void
   openExternalByToken?: (launchToken: string) => string | void
   clearWebViewCookies?: () => void

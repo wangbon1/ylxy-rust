@@ -184,8 +184,37 @@ fn get_exams(state: State<'_, AppState>) -> Result<Vec<Exam>, ApiError> {
 }
 
 #[tauri::command]
+fn save_local_exam(state: State<'_, AppState>, exam: Exam) -> Result<Vec<Exam>, ApiError> {
+    state.service.save_local_exam(&exam).map_err(ApiError::from)
+}
+
+#[tauri::command]
+fn delete_local_exam(state: State<'_, AppState>, id: String) -> Result<Vec<Exam>, ApiError> {
+    state.service.delete_local_exam(&id).map_err(ApiError::from)
+}
+
+#[tauri::command]
+fn save_local_todo(state: State<'_, AppState>, todo: TodoItem) -> Result<Vec<TodoItem>, ApiError> {
+    state.service.save_local_todo(&todo).map_err(ApiError::from)
+}
+
+#[tauri::command]
+fn delete_local_todo(state: State<'_, AppState>, id: String) -> Result<Vec<TodoItem>, ApiError> {
+    state.service.delete_local_todo(&id).map_err(ApiError::from)
+}
+
+#[tauri::command]
 fn export_exams_ics(state: State<'_, AppState>) -> Result<String, ApiError> {
     state.service.export_exams_ics().map_err(ApiError::from)
+}
+
+#[tauri::command]
+fn export_timetable_ics(
+    state: State<'_, AppState>,
+    term_id: Option<String>,
+    remind_minutes: Option<u16>,
+) -> Result<String, ApiError> {
+    state.service.export_timetable_ics(term_id.as_deref(), remind_minutes).map_err(ApiError::from)
 }
 
 #[tauri::command]
@@ -602,10 +631,15 @@ pub fn run() {
             mark_scores_seen,
             calculate_gpa,
             get_exams,
+            save_local_exam,
+            delete_local_exam,
             export_exams_ics,
+            export_timetable_ics,
             get_notifications,
             mark_notification_read,
             get_todos,
+            save_local_todo,
+            delete_local_todo,
             toggle_todo,
             get_light_apps,
             toggle_light_app_pin,

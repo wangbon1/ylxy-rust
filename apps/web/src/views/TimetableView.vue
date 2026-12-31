@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Course, ModuleSyncStatus, TimetableData } from '../types'
-import { formatRelativeTime, formatWeeksBitmap, isCourseActiveInWeek } from '../api/client'
+import { api, downloadOrShareIcs, formatRelativeTime, formatWeeksBitmap, isCourseActiveInWeek } from '../api/client'
 import MikuIcons from '../components/MikuIcons.vue'
 import MikuDecor from '../components/MikuDecor.vue'
 
@@ -49,6 +49,24 @@ const ROW_HEIGHT_REF = computed(() => (isNarrow.value ? ROW_HEIGHT_NARROW : ROW_
 const railWidth = computed(() => (isNarrow.value ? NARROW_TIME_RAIL_WIDTH : TIME_RAIL_WIDTH))
 
 const selectedWeek = ref(props.timetable.currentWeek || 1)
+const reminderMinutes = ref(15)
+const exportingCalendar = ref(false)
+const exportMessage = ref('')
+
+async function exportCalendar() {
+  if (exportingCalendar.value || !props.timetable.term || !props.timetable.courses.length) return
+  exportingCalendar.value = true
+  exportMessage.value = ''
+  try {
+    const content = await api.exportTimetableIcs(props.timetable.term.termId, reminderMinutes.value)
+    downloadOrShareIcs('ylxy-timetable.ics', content)
+    exportMessage.value = '课表日历已交给下载或分享'
+  } catch (err) {
+    exportMessage.value = '导出失败：' + String(err)
+  } finally {
+    exportingCalendar.value = false
+  }
+}
 const selectedCourse = ref<Course | null>(null)
 const modalDialogEl = ref<HTMLElement | null>(null)
 let lastTriggerEl: HTMLElement | null = null
@@ -494,6 +512,22 @@ function isTodayLane(day: number): boolean {
       </div>
     </section>
 
+    <div class="flex flex-wrap items-center gap-2">
+      <label class="flex items-center gap-1 text-[13px]">
+        课前提醒
+        <select v-model.number="reminderMinutes" class="chip" aria-label="课前提醒时间">
+          <option :value="0">不提醒</option>
+          <option :value="10">10分</option>
+          <option :value="15">15分</option>
+          <option :value="30">30分</option>
+        </select>
+      </label>
+      <button type="button" class="chip disabled:opacity-40" @click="exportCalendar"
+        :disabled="exportingCalendar || !timetable.term || !timetable.courses.length">
+        {{ exportingCalendar ? '正在导出' : '导出日历' }}
+      </button>
+      <span v-if="exportMessage" role="status" class="text-[12px] break-words">{{ exportMessage }}</span>
+    </div>
     <!-- Week switcher -->
     <div class="flex items-center justify-between gap-2">
       <div class="seg items-center">

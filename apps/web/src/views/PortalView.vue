@@ -20,6 +20,53 @@ const mode = defineModel<'notices' | 'todos'>('mode', { default: 'notices' })
 const pending = ref<string[]>([])
 const query = ref('')
 const category = ref('全部')
+const todoForm = ref<{ id?: string; title: string; category: string; dueAt: string }>({
+  title: '', category: '个人', dueAt: '',
+})
+const todoFormOpen = ref(false)
+const todoBusy = ref(false)
+const deleteTodoId = ref('')
+
+function editTodo(todo?: TodoItem) {
+  todoForm.value = todo
+    ? { id: todo.id, title: todo.title, category: todo.category, dueAt: todo.dueAt ?? '' }
+    : { title: '', category: '个人', dueAt: '' }
+  todoFormOpen.value = true
+}
+
+async function saveTodo() {
+  if (todoBusy.value) return
+  todoBusy.value = true
+  try {
+    const form = todoForm.value
+    const items = await api.saveLocalTodo({ ...form, dueAt: form.dueAt || null })
+    emit('updateTodos', items)
+    api.refreshWidget()
+    todoFormOpen.value = false
+    category.value = '全部'
+    query.value = ''
+  } catch (err) {
+    emit('toast', '保存待办失败：' + String(err), 'error')
+  } finally {
+    todoBusy.value = false
+  }
+}
+
+async function deleteTodo(id: string) {
+  if (todoBusy.value) return
+  if (deleteTodoId.value !== id) { deleteTodoId.value = id; return }
+  todoBusy.value = true
+  try {
+    emit('updateTodos', await api.deleteLocalTodo(id))
+    api.refreshWidget()
+    deleteTodoId.value = ''
+    if (todoForm.value.id === id) todoFormOpen.value = false
+  } catch (err) {
+    emit('toast', '删除待办失败：' + String(err), 'error')
+  } finally {
+    todoBusy.value = false
+  }
+}
 
 const categories = computed(() => {
   const src = mode.value === 'notices' ? props.notifications : props.todos
@@ -198,15 +245,33 @@ async function toggleTodo(t: TodoItem, event: Event) {
       </div>
     </div>
 
-    <div v-else :class="filteredTodos.length ? 'glass-panel rounded-3xl overflow-hidden' : ''">
-      <label
+    <div v-if="mode === 'todos'" class="space-y-3 min-w-0">
+      <button v-if="!todoFormOpen" type="button" class="chip" @click="editTodo()">新建本地待办</button>
+      <form v-else class="glass-panel rounded-2xl p-3 grid gap-3 min-w-0" @submit.prevent="saveTodo">
+        <label class="min-w-0 text-xs">待办名称
+          <input v-model="todoForm.title" required maxlength="200" class="glass-input w-full min-w-0 rounded-xl p-2" />
+        </label>
+        <label class="min-w-0 text-xs">分类
+          <input v-model="todoForm.category" required maxlength="200" class="glass-input w-full min-w-0 rounded-xl p-2" />
+        </label>
+        <label class="min-w-0 text-xs">截止时间（可选）
+          <input v-model="todoForm.dueAt" type="datetime-local" class="glass-input w-full min-w-0 rounded-xl p-2" />
+        </label>
+        <div class="flex flex-wrap gap-2">
+          <button type="submit" class="chip" :disabled="todoBusy">保存待办</button>
+          <button type="button" class="chip" @click="todoFormOpen = false">取消</button>
+        </div>
+      </form>
+    <div :class="filteredTodos.length ? 'glass-panel rounded-3xl overflow-hidden' : ''">
+      <div
         v-for="t in filteredTodos"
         :key="t.id"
-        class="list-row list-row-hover p-4 flex items-center gap-3 cursor-pointer"
+        class="list-row list-row-hover p-4 flex flex-wrap items-center gap-3"
         :class="!t.completed ? 'border-l-[3px] border-l-[#39C5BB]' : ''"
       >
         <input
           type="checkbox"
+          :aria-label="'完成 ' + t.title"
           :checked="t.completed"
           :disabled="pending.includes('todo:' + t.id)"
           @change="toggleTodo(t, $event)"
@@ -224,7 +289,13 @@ async function toggleTodo(t: TodoItem, event: Event) {
             </span>
           </div>
         </div>
-      </label>
+        <div v-if="t.id.startsWith('local:')" class="flex flex-wrap gap-1 shrink-0">
+          <button type="button" class="chip" @click="editTodo(t)">编辑</button>
+          <button type="button" class="chip" :disabled="todoBusy" @click="deleteTodo(t.id)">
+            {{ deleteTodoId === t.id ? '确认删除' : '删除' }}
+          </button>
+        </div>
+      </div>
       <div
         v-if="filteredTodos.length === 0"
         class="glass-panel rounded-3xl py-14 text-center text-xs text-[#3B5B64] dark:text-[#9CC7CC] flex flex-col items-center gap-2.5"
@@ -232,6 +303,7 @@ async function toggleTodo(t: TodoItem, event: Event) {
         <MikuDecor variant="ribbon-bow" tone="teal" class-name="w-14 h-8 opacity-55" />
         <span>没有找到符合条件的待办事项</span>
       </div>
+    </div>
     </div>
   </div>
 </template>

@@ -13,6 +13,8 @@ import type {
   LibraryOverview,
   LibrarySearchResult,
   LightApp,
+  LocalExamInput,
+  LocalTodoInput,
   NotificationItem,
   OpenLightAppResult,
   ProviderMode,
@@ -52,6 +54,21 @@ export function isAndroidBridgeAvailable(): boolean {
   return typeof window !== 'undefined' && Boolean(window.YlxyAndroid)
 }
 
+export function downloadOrShareIcs(filename: string, content: string): void {
+  const bridge = typeof window !== 'undefined' ? window.YlxyAndroid : undefined
+  if (typeof bridge?.shareIcsFile === 'function') {
+    const result = bridge.shareIcsFile(filename, content)
+    if (result !== 'ok') throw new Error(result || '无法分享日历')
+    return
+  }
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/calendar;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauriRuntime()) {
     throw new Error('当前处于纯浏览器预览模式，请在 Tauri 桌面端或 Android 客户端中运行。')
@@ -85,11 +102,21 @@ export const api = {
   calculateGpa: (scale: GpaScale, excludedIds: string[], termId?: string | null) =>
     call<GpaSummary>('calculate_gpa', { scale, excludedIds, termId: termId ?? null }),
   getExams: () => call<Exam[]>('get_exams'),
+  saveLocalExam: (input: LocalExamInput) => call<Exam[]>('save_local_exam', {
+    exam: { ...input, id: input.id ?? '', termId: 'local' },
+  }),
+  deleteLocalExam: (id: string) => call<Exam[]>('delete_local_exam', { id }),
   exportExamsIcs: () => call<string>('export_exams_ics'),
+  exportTimetableIcs: (termId?: string | null, remindMinutes = 15) =>
+    call<string>('export_timetable_ics', { termId: termId ?? null, remindMinutes }),
   getNotifications: () => call<NotificationItem[]>('get_notifications'),
   markNotificationRead: (id: string, isRead: boolean) =>
     call<void>('mark_notification_read', { id, isRead }),
   getTodos: () => call<TodoItem[]>('get_todos'),
+  saveLocalTodo: (input: LocalTodoInput) => call<TodoItem[]>('save_local_todo', {
+    todo: { ...input, id: input.id ?? '', source: '本地自建', completed: false, targetUrl: '' },
+  }),
+  deleteLocalTodo: (id: string) => call<TodoItem[]>('delete_local_todo', { id }),
   toggleTodo: (id: string, completed: boolean) =>
     call<void>('toggle_todo', { id, completed }),
   getLightApps: () => call<LightApp[]>('get_light_apps'),
