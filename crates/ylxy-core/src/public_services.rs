@@ -1345,3 +1345,48 @@ pub fn mock_school_intro_module(module_type: &str) -> CoreResult<SchoolIntroDeta
         source: "mock".into(),
     })
 }
+
+pub fn parse_jwxt_course_menus_html(html: &str) -> Vec<crate::models::JwxtMenuProbeItem> {
+    use crate::models::JwxtMenuProbeItem;
+    fn add(out: &mut Vec<JwxtMenuProbeItem>, code: &str, raw: &str, title: &str) {
+        if code.is_empty() || !code.bytes().all(|b| b.is_ascii_alphanumeric()) { return; }
+        let path = raw.split(['?', '#']).next().unwrap_or("").trim();
+        if path.is_empty() || path.starts_with("//") || path.contains(':') || path.contains('\\')
+            || !path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+            || path.split('/').any(|p| p == "..") { return; }
+        let title = Html::parse_fragment(title).root_element().text().collect::<Vec<_>>()
+            .join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+        let hay = format!("{} {} {}", title, path, code).to_lowercase();
+        if !["选课","开课","全校","课表","培养方案","教学任务","xsxk","zzxk","kbcx","bjkb","jxrw"]
+            .iter().any(|k| hay.contains(k)) { return; }
+        if !out.iter().any(|i| i.gnmkdm == code && i.path == path) {
+            out.push(JwxtMenuProbeItem { gnmkdm: code.into(), title, path: path.into() });
+        }
+    }
+    let mut out = Vec::new();
+    for rest in html.split("clickMenu(").skip(1) {
+        let mut input = rest.trim_start();
+        let mut args = Vec::new();
+        for _ in 0..3 {
+            let Some(q) = input.chars().next().filter(|c| *c == '\'' || *c == '"') else { break };
+            let Some(end) = input[1..].find(q) else { break };
+            args.push(&input[1..1+end]);
+            input = input[2+end..].trim_start();
+            if !input.starts_with(',') { break; }
+            input = input[1..].trim_start();
+        }
+        if args.len() == 3 { add(&mut out, args[0], args[1], args[2]); }
+    }
+    let doc = Html::parse_document(html);
+    if let Ok(sel) = Selector::parse("a[href]") {
+        for a in doc.select(&sel) {
+            let href = a.value().attr("href").unwrap_or("");
+            let Some((_, query)) = href.split_once('?') else { continue };
+            if let Some(code) = query.split('&').find_map(|p| p.strip_prefix("gnmkdm=")) {
+                add(&mut out, code, href, &a.text().collect::<String>());
+            }
+        }
+    }
+    out.sort_by(|a,b| a.gnmkdm.cmp(&b.gnmkdm).then(a.path.cmp(&b.path)));
+    out
+}

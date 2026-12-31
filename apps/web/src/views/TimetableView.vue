@@ -60,6 +60,22 @@ const pasted = ref('')
 const pasteMessage = ref('')
 const cloneTarget = ref<PlanId>('B')
 const clonePending = ref(false)
+const menuProbe = ref<import('../types').JwxtMenuProbeItem[]>([])
+const menuProbeBusy = ref(false)
+const menuProbeMessage = ref('')
+async function probeMenus() {
+  if (menuProbeBusy.value) return
+  menuProbeBusy.value = true
+  menuProbeMessage.value = ''
+  try {
+    menuProbe.value = await api.probeJwxtCourseMenus()
+    if (!menuProbe.value.length) menuProbeMessage.value = '未发现匹配的菜单入口。'
+  } catch {
+    menuProbeMessage.value = '探测失败，请检查教务登录状态。'
+  } finally {
+    menuProbeBusy.value = false
+  }
+}
 watch([() => planner.value.activePlan, cloneTarget], () => { clonePending.value = false })
 function blankSlot(): PlannerSlot {
   return { dayOfWeek: 1, startSection: 1, sectionSpan: 2, weeksExpr: '1-16', weeksBitmap: parseWeeksExpr('1-16') }
@@ -701,6 +717,16 @@ function isTodayLane(day: number): boolean {
             <label class="flex items-center gap-2"><input v-model="activePlan.overlayCurrentTimetable" type="checkbox" />叠加当前课表检测冲突</label>
           </div>
           <p class="text-xs">纯本地排课；请在官方教务系统手动选课。</p>
+          <div class="space-y-2 min-w-0">
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="chip" :disabled="menuProbeBusy" @click="probeMenus">检测教务开课/选课入口</button>
+              <button v-if="menuProbe.length" type="button" class="chip" @click="copyCourseCode(menuProbe.map(m => m.title + ' · ' + m.gnmkdm + ' · ' + m.path).join('\n'))">复制脱敏结果</button>
+            </div>
+            <p v-if="menuProbeMessage" role="status" class="text-sm">{{ menuProbeMessage }}</p>
+            <ul class="space-y-1 text-sm break-words">
+              <li v-for="m in menuProbe" :key="m.gnmkdm + m.path">{{ m.title }} · {{ m.gnmkdm }} · {{ m.path }}</li>
+            </ul>
+          </div>
           <p v-if="plannerWarning" role="alert" class="text-sm text-[#B5165B]">{{ plannerWarning }}</p>
         </div>
         <div v-for="course in activePlan.courses" :key="course.id" class="rounded-xl border border-[#39C5BB]/25 p-3 space-y-2 min-w-0">

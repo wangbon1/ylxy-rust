@@ -1634,3 +1634,44 @@ impl CasClient {
         }
     }
 }
+
+impl CasClient {
+    pub async fn jwxt_get_html(&self, path_and_query: &str) -> CoreResult<String> {
+        if path_and_query != "/jwglxt/xtgl/index_initMenu.html" {
+            return Err(CoreError::InvalidInput("不允许的教务页面".into()));
+        }
+        let base = self.endpoints.resolve_url(JWXT_BASE_URL);
+        let url = validate_campus_url(&format!("{}{path_and_query}", base.trim_end_matches('/')), &self.endpoints.allowed_hosts)?;
+        for attempt in 0..=1 {
+            let epoch = self.jwxt_reauth_epoch.load(Ordering::Acquire);
+            let resp = self.http.get(url.clone()).header(reqwest::header::ACCEPT, "text/html").send().await?;
+            self.persist_cookies_async().await?;
+            let status = resp.status();
+            let location = resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).map(str::to_owned);
+            let content_type = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_owned);
+            let header_expired = is_auth_expired_response(status, location.as_deref(), content_type.as_deref(), "");
+            if status.is_redirection() && !header_expired {
+                return Err(CoreError::ParseChanged { module: "jwxt_menu".into(), detail: "意外重定向".into() });
+            }
+            let body = if header_expired { String::new() } else { resp.text().await? };
+            let preview: String = body.chars().take(2048).collect();
+            if header_expired || is_auth_expired_response(status, location.as_deref(), content_type.as_deref(), &preview) {
+                if attempt == 1 { return Err(CoreError::AuthExpired); }
+                let _guard = self.reauth_lock.lock().await;
+                if self.jwxt_reauth_epoch.load(Ordering::Acquire) == epoch {
+                    match self.establish_jwxt_session().await {
+                        Ok(()) => { self.jwxt_reauth_epoch.fetch_add(1, Ordering::Release); }
+                        Err(CoreError::Tls(_)) => return Err(CoreError::AuthExpired),
+                        Err(e) => return Err(e),
+                    }
+                }
+                continue;
+            }
+            if !status.is_success() {
+                return Err(CoreError::ParseChanged { module: "jwxt_menu".into(), detail: format!("HTTP {status}") });
+            }
+            return Ok(body);
+        }
+        Err(CoreError::AuthExpired)
+    }
+}

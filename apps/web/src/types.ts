@@ -344,3 +344,9 @@ declare global {
     __onYlxyOpenTab?: (tab: string) => void
   }
 }
+
+export interface JwxtMenuProbeItem {
+  gnmkdm: string
+  title: string
+  path: string
+}

@@ -3779,3 +3779,19 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod jwxt_menu_probe_tests {
+    use crate::public_services::parse_jwxt_course_menus_html;
+    #[test]
+    fn parses_only_redacted_relevant_menus() {
+        let html = r#"<script>clickMenu('N253512','/xsxk/zzxkyzb_cxZzxkYzbIndex.html?xh=123456','自主选课');
+        clickMenu('BAD','/password.html','修改密码');</script>
+        <a href="/kbcx/index.html?gnmkdm=ABC123&amp;xh=123456">开课查询</a>
+        <a href="/kbcx/index.html?gnmkdm=ABC123&amp;xh=999">开课查询</a>
+        <a href="/score?gnmkdm=BAD2">成绩录入</a>"#;
+        let items = parse_jwxt_course_menus_html(html);
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|i| !i.path.contains('?') && !i.path.contains("123456")));
+    }
+}

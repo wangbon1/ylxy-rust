@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import type { JwxtMenuProbeItem } from '../types'
 import type {
   AuthStatus,
   BootstrapState,
@@ -92,6 +93,7 @@ function launchAndroidLightApp(res: OpenLightAppResult): OpenLightAppResult {
 }
 
 export const api = {
+  probeJwxtCourseMenus: () => call<JwxtMenuProbeItem[]>('probe_jwxt_course_menus'),
   getBootstrapState: () => call<BootstrapState>('get_bootstrap_state'),
   syncAll: () => call<SyncReport>('sync_all'),
   getTimetable: (termId?: string | null) =>

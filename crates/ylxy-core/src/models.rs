@@ -574,3 +574,11 @@ pub fn default_section_times() -> Vec<SectionTime> {
     })
     .collect()
 }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct JwxtMenuProbeItem {
+    pub gnmkdm: String,
+    pub title: String,
+    pub path: String,
+}

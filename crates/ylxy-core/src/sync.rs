@@ -1314,3 +1314,20 @@ impl AppService {
         Ok(())
     }
 }
+
+impl AppService {
+    pub async fn probe_jwxt_course_menus(&self) -> CoreResult<Vec<crate::models::JwxtMenuProbeItem>> {
+        use crate::models::JwxtMenuProbeItem;
+        match self.current_provider_mode().await? {
+            ProviderMode::Mock => Ok(vec![
+                JwxtMenuProbeItem { gnmkdm: "MOCK01".into(), title: "自主选课".into(), path: "/xsxk/mock.html".into() },
+                JwxtMenuProbeItem { gnmkdm: "MOCK02".into(), title: "开课查询".into(), path: "/kbcx/mock.html".into() },
+            ]),
+            ProviderMode::YluWeb => {
+                let html = self.get_or_init_cas_client_async().await?
+                    .jwxt_get_html("/jwglxt/xtgl/index_initMenu.html").await?;
+                Ok(crate::public_services::parse_jwxt_course_menus_html(&html))
+            }
+        }
+    }
+}

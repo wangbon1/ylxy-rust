@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{Manager, State};
+use ylxy_core::JwxtMenuProbeItem;
 use ylxy_core::{
     ApiError, AppService, AuthStatus, BootstrapState, CampusDirectoryResult, CasChallenge,
     Database, EndpointConfig, Exam, FreeClassroomQuery, FreeClassroomResult, GpaScale, GpaSummary,
@@ -501,6 +502,11 @@ async fn search_library_catalog(
 }
 
 #[tauri::command]
+async fn probe_jwxt_course_menus(state: State<'_, AppState>) -> Result<Vec<JwxtMenuProbeItem>, ApiError> {
+    state.service.probe_jwxt_course_menus().await.map_err(ApiError::from)
+}
+
+#[tauri::command]
 async fn query_free_classrooms(
     state: State<'_, AppState>,
     query: FreeClassroomQuery,
@@ -624,6 +630,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            probe_jwxt_course_menus,
             get_bootstrap_state,
             sync_all,
             get_timetable,
