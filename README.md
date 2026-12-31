@@ -49,7 +49,19 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\build-android.ps1 -SigningMode dev
 ```
 
-正式发布签名请通过环境变量传入凭据（切勿提交密钥库）：
+正式发布签名推荐在本机终端使用交互式脚本（全程隐藏输入口令、不落盘明文、拒绝在仓库内创建或读取密钥库）：
+
+```powershell
+# 1. 首次生成 PKCS12 (RSA 4096) 正式密钥库（默认保存于 %LOCALAPPDATA%\ylxy-rust-release\ylxy-release.jks）
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\init-release-keystore.ps1
+
+# 2. 交互式输入口令并签出 ylxy-rust-arm64-release-signed.apk（退出时自动清理环境变量）
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\release-android.ps1
+```
+
+> 首次从 `dev-signed` 切换为正式签名包时，由于签名指纹变化，需先卸载旧 `dev` 版再安装正式版；此后所有正式版均可直接覆盖升级。请务必将 `.jks` 文件与口令备份至密码管理器或离线介质。
+
+CI 或自动化环境也可直接通过环境变量调用（切勿提交密钥库）：
 
 ```powershell
 $env:YLXY_KEYSTORE_PATH = "C:\path\to\release.keystore"
