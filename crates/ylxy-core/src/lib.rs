@@ -399,6 +399,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_bootstrap_rebuilds_missing_widget_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(tmp.path().join("ylxy.db"), [7u8; 32], "test", false).unwrap();
+        let snap = tmp.path().join("widget_timetable.json");
+        let svc = AppService::new(db, snap.clone());
+        svc.sync_all().await.unwrap();
+        std::fs::remove_file(&snap).unwrap();
+        let boot = svc.bootstrap_state().unwrap();
+        assert!(snap.exists());
+        assert!(boot.widget_updated_at.is_some());
+    }
+
+    #[tokio::test]
     async fn test_widget_snapshot_exports_exams_and_pending_todos() {
         let tmp = tempfile::tempdir().unwrap();
         let db = Database::open(tmp.path().join("ylxy.db"), [7u8; 32], "test", false).unwrap();

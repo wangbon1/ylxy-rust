@@ -7,6 +7,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WidgetLogicTest {
+    @Test
+    fun newestSnapshot_selectsExistingMostRecentFile() {
+        val dir = java.nio.file.Files.createTempDirectory("widget-test").toFile()
+        try {
+            val data = java.io.File(dir, "data")
+            val files = java.io.File(dir, "files")
+            assertNull(TimetableWidgetProvider.newestSnapshot(listOf(data, files)))
+            data.writeText("data")
+            data.setLastModified(1000)
+            assertEquals(data, TimetableWidgetProvider.newestSnapshot(listOf(data, files)))
+            files.writeText("files")
+            files.setLastModified(2000)
+            assertEquals(files, TimetableWidgetProvider.newestSnapshot(listOf(data, files)))
+            data.setLastModified(3000)
+            assertEquals(data, TimetableWidgetProvider.newestSnapshot(listOf(data, files)))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
 
     @Test
     fun computeTermWeek_handlesPreTermDatesWithoutTruncatingToWeekOne() {

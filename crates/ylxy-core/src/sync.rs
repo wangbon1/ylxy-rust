@@ -267,6 +267,11 @@ impl AppService {
         let light_apps = self.db.list_light_apps()?;
         let endpoints = self.db.get_endpoint_config()?;
         let auth = self.get_auth_status()?;
+        if !self.widget_snapshot_path.exists()
+            && (!timetable.terms.is_empty() || !timetable.courses.is_empty() || !exams.is_empty() || !todos.is_empty())
+        {
+            self.db.write_widget_timetable_snapshot(&self.widget_snapshot_path)?;
+        }
         let widget_updated_at = self
             .db
             .get_meta("widget_updated_at")?

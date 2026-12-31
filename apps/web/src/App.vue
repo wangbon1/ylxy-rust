@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { isThemeId, themes, type ThemeId } from './themes'
 import { api, formatKeyBackend, isTauriRuntime } from './api/client'
 import { findBuiltinServiceTitle } from './servicesCatalog'
@@ -142,6 +142,7 @@ async function loadBootstrap() {
     }
     const boot = await api.getBootstrapState()
     state.value = boot
+    api.refreshWidget()
     if (boot.timetable.courses.length === 0 && boot.auth.mode === 'mock') {
       await handleSync(true)
     }
@@ -233,7 +234,12 @@ async function handleOpenNotice(notificationId: string) {
   }
 }
 
+function refreshVisibleWidget() {
+  if (!document.hidden) api.refreshWidget()
+}
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshVisibleWidget))
 onMounted(() => {
+  document.addEventListener('visibilitychange', refreshVisibleWidget)
   restoreTheme()
   window.__onYlxySafeInsets = applySafeInsets
   window.__onYlxyOpenTab = (tab: string) => {
