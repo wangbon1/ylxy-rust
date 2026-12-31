@@ -473,6 +473,8 @@ onMounted(() => {
             v-if="activeTab === 'timetable'"
             :timetable="state.timetable"
             :last-sync-at="state.auth.lastSyncAt"
+            @open-app="handleOpenApp"
+            @toast="showToast"
             :syncing="syncing"
             :module-statuses="state.moduleStatuses"
             @sync="handleSync(false)"

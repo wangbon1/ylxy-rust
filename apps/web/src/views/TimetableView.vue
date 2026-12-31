@@ -2,6 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Course, ModuleSyncStatus, TimetableData } from '../types'
 import { api, downloadOrShareIcs, formatRelativeTime, formatWeeksBitmap, isCourseActiveInWeek } from '../api/client'
+import {
+  detectPlannerConflicts, emptyPlanner, parseWeeksExpr, planIds, readPlanner,
+  validPlannerCourse, writePlanner, type PlannerCourse, type PlannerState,
+} from '../coursePlannerStore'
 import MikuIcons from '../components/MikuIcons.vue'
 import MikuDecor from '../components/MikuDecor.vue'
 
@@ -21,7 +25,90 @@ const timetableStatus = computed(() => {
 const emit = defineEmits<{
   (e: 'sync'): void
   (e: 'refreshWidget'): void
+  (e: 'open-app', id: string): void
+  (e: 'toast', message: string, kind?: 'info' | 'error'): void
 }>()
+
+const planner = ref<PlannerState>(emptyPlanner())
+const plannerWarning = ref('')
+const plannerCanPersist = ref(false)
+try {
+  const loaded = readPlanner(window.localStorage)
+  planner.value = loaded.state
+  plannerWarning.value = loaded.warning
+  plannerCanPersist.value = loaded.canPersist
+} catch {
+  plannerWarning.value = '无法访问本地选课存储。'
+}
+watch(planner, (state) => {
+  if (!plannerCanPersist.value) return
+  try {
+    writePlanner(window.localStorage, state)
+    plannerWarning.value = ''
+  } catch {
+    plannerWarning.value = '保存失败，当前方案仅在本次会话有效。'
+  }
+}, { deep: true })
+
+const activePlan = computed(() => planner.value.plans[planner.value.activePlan])
+const planAnalysis = computed(() =>
+  detectPlannerConflicts(activePlan.value.courses, props.timetable.courses, activePlan.value.overlayCurrentTimetable))
+function blankCandidate(): PlannerCourse {
+  return {
+    id: '', courseName: '', courseCode: '', classCode: '', teacher: '', credit: 1,
+    dayOfWeek: 1, startSection: 1, sectionSpan: 2, weeksExpr: '1-16', weeksBitmap: 0,
+    priority: 'normal', enabled: true,
+  }
+}
+const candidateDraft = ref<PlannerCourse>(blankCandidate())
+const candidateError = ref('')
+watch(() => planner.value.activePlan, () => {
+  candidateDraft.value = blankCandidate()
+  candidateError.value = ''
+})
+function saveCandidate() {
+  const item = {
+    ...candidateDraft.value,
+    id: candidateDraft.value.id || Date.now().toString(36) + Math.random().toString(36).slice(2),
+    courseName: candidateDraft.value.courseName.trim(),
+    weeksBitmap: parseWeeksExpr(candidateDraft.value.weeksExpr),
+  }
+  if (!validPlannerCourse(item)) {
+    candidateError.value = '请检查课程名、学分、星期、节次及周次表达式。'
+    return
+  }
+  const index = activePlan.value.courses.findIndex(c => c.id === item.id)
+  if (index < 0) activePlan.value.courses.push(item)
+  else activePlan.value.courses.splice(index, 1, item)
+  candidateDraft.value = blankCandidate()
+  candidateError.value = ''
+}
+function deleteCandidate(id: string) {
+  activePlan.value.courses = activePlan.value.courses.filter(c => c.id !== id)
+  if (candidateDraft.value.id === id) candidateDraft.value = blankCandidate()
+}
+async function copyCourseCode(value: string) {
+  if (!value.trim()) return
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
+    await navigator.clipboard.writeText(value)
+  } catch {
+    const field = document.createElement('textarea')
+    field.value = value
+    field.style.position = 'fixed'
+    field.style.opacity = '0'
+    document.body.appendChild(field)
+    field.select()
+    let copied = false
+    try { copied = document.execCommand('copy') } catch { /* unavailable */ }
+    field.remove()
+    if (!copied) {
+      emit('toast', '复制失败，请手动选择课程号复制。', 'error')
+      return
+    }
+  }
+  emit('toast', '已复制到剪贴板')
+}
 
 interface PlacedCourse {
   course: Course
@@ -528,6 +615,96 @@ function isTodayLane(day: number): boolean {
       </button>
       <span v-if="exportMessage" role="status" class="text-[12px] break-words">{{ exportMessage }}</span>
     </div>
+    <details class="glass-panel rounded-3xl p-4 min-w-0">
+      <summary class="cursor-pointer font-semibold break-words">选课辅助沙盒（本地排课 + 课程号清单）</summary>
+      <div class="mt-3 space-y-4 min-w-0">
+        <p class="rounded-xl bg-[#F59E0B]/15 p-3 text-sm font-semibold">纯本地排课与快捷复制，选课请在官方教务系统手动完成</p>
+        <p v-if="plannerWarning" role="alert" class="text-sm text-[#B5165B]">{{ plannerWarning }}</p>
+        <div class="flex flex-wrap gap-2" aria-label="选课方案">
+          <button v-for="(id, index) in planIds" :key="id" type="button" class="chip"
+            :class="planner.activePlan === id ? 'miku-btn-primary' : ''"
+            :aria-pressed="planner.activePlan === id" @click="planner.activePlan = id">
+            方案 {{ id }} · {{ ['首选', '备选 1', '备选 2'][index] }}
+          </button>
+        </div>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="activePlan.overlayCurrentTimetable" type="checkbox" />
+          叠加当前课表检测冲突
+        </label>
+        <p class="text-sm break-words" role="status">
+          已启用 {{ activePlan.courses.filter(c => c.enabled).length }} 门 ·
+          候选 {{ planAnalysis.totalCredits.toFixed(2) }} 学分 ·
+          {{ planAnalysis.conflicts.length }} 对冲突
+        </p>
+        <ul v-if="planAnalysis.conflicts.length" class="space-y-1 text-sm min-w-0">
+          <li v-for="(conflict, index) in planAnalysis.conflicts" :key="index"
+            class="rounded-xl bg-[#E12885]/12 p-2 break-words">
+            {{ conflict.firstName }} 与 {{ conflict.secondName }}
+            （{{ conflict.type === 'candidate-timetable' ? '当前课表' : '候选课' }}）·
+            周{{ dayLabels[conflict.dayOfWeek - 1] }} 第 {{ conflict.startSection }}–{{ conflict.endSection }} 节 ·
+            第 {{ conflict.overlappingWeeks.join('、') }} 周
+          </li>
+        </ul>
+
+        <form class="grid gap-2 min-w-0 sm:grid-cols-2" @submit.prevent="saveCandidate">
+          <label class="min-w-0 text-sm">课程名
+            <input v-model="candidateDraft.courseName" required class="glass-pill rounded-xl p-2 w-full min-w-0" />
+          </label>
+          <label class="min-w-0 text-sm">教师
+            <input v-model="candidateDraft.teacher" class="glass-pill rounded-xl p-2 w-full min-w-0" />
+          </label>
+          <label class="min-w-0 text-sm">课程号
+            <input v-model="candidateDraft.courseCode" class="glass-pill rounded-xl p-2 w-full min-w-0" />
+          </label>
+          <label class="min-w-0 text-sm">教学班号
+            <input v-model="candidateDraft.classCode" class="glass-pill rounded-xl p-2 w-full min-w-0" />
+          </label>
+          <label class="min-w-0 text-sm">学分
+            <input v-model.number="candidateDraft.credit" type="number" min="0" max="30" step="any" required class="glass-pill rounded-xl p-2 w-full min-w-0" />
+          </label>
+          <label class="min-w-0 text-sm">星期
+            <select v-model.number="candidateDraft.dayOfWeek" class="glass-pill rounded-xl p-2 w-full min-w-0">
+              <option v-for="(day, index) in dayLabels" :key="day" :value="index + 1">周{{ day }}</option>
+            </select>
+          </label>
+          <label class="min-w-0 text-sm">起始节次
+            <input v-model.number="candidateDraft.startSection" type="number" min="1" max="14" required class="glass-pill rounded-xl p-2 w-full min-w-0" />
+          </label>
+          <label class="min-w-0 text-sm">连续节数
+            <input v-model.number="candidateDraft.sectionSpan" type="number" min="1" max="6" required class="glass-pill rounded-xl p-2 w-full min-w-0" />
+          </label>
+          <label class="min-w-0 text-sm">周次
+            <input v-model="candidateDraft.weeksExpr" placeholder="1-15(单)" required class="glass-pill rounded-xl p-2 w-full min-w-0" />
+          </label>
+          <label class="min-w-0 text-sm">优先级
+            <select v-model="candidateDraft.priority" class="glass-pill rounded-xl p-2 w-full min-w-0">
+              <option value="high">高</option><option value="normal">普通</option><option value="backup">备选</option>
+            </select>
+          </label>
+          <div class="flex flex-wrap gap-2">
+            <button type="submit" class="chip">{{ candidateDraft.id ? '保存修改' : '添加候选课' }}</button>
+            <button v-if="candidateDraft.id" type="button" class="chip" @click="candidateDraft = blankCandidate()">取消编辑</button>
+          </div>
+          <p v-if="candidateError" role="alert" class="text-sm text-[#B5165B]">{{ candidateError }}</p>
+        </form>
+        <div v-for="course in activePlan.courses" :key="course.id" class="rounded-xl border border-[#39C5BB]/25 p-3 space-y-2 min-w-0">
+          <label class="flex items-center gap-2 min-w-0 text-sm">
+            <input v-model="course.enabled" type="checkbox" />
+            <span class="break-words font-semibold">{{ course.courseName }}</span>
+          </label>
+          <p class="text-xs break-words">周{{ dayLabels[course.dayOfWeek - 1] }} · 第 {{ course.startSection }}–{{ course.startSection + course.sectionSpan - 1 }} 节 · {{ course.weeksExpr }} · {{ course.credit }} 学分</p>
+          <p class="text-xs break-words">课程号 {{ course.courseCode || '--' }} · 教学班号 {{ course.classCode || '--' }}</p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="chip disabled:opacity-40" :disabled="!course.courseCode.trim()" @click="copyCourseCode(course.courseCode)">复制课程号</button>
+            <button type="button" class="chip disabled:opacity-40" :disabled="!course.classCode.trim()" @click="copyCourseCode(course.classCode)">复制教学班号</button>
+            <button type="button" class="chip" @click="candidateDraft = { ...course }; candidateError = ''">编辑</button>
+            <button type="button" class="chip" @click="deleteCandidate(course.id)">删除</button>
+          </div>
+        </div>
+        <button type="button" class="chip" @click="emit('open-app', 'builtin:jwxt')">打开官方教务系统</button>
+      </div>
+    </details>
+
     <!-- Week switcher -->
     <div class="flex items-center justify-between gap-2">
       <div class="seg items-center">
