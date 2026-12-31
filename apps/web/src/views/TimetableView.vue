@@ -3,8 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Course, ModuleSyncStatus, TimetableData } from '../types'
 import { api, downloadOrShareIcs, formatRelativeTime, formatWeeksBitmap, isCourseActiveInWeek } from '../api/client'
 import {
-  detectPlannerConflicts, emptyPlanner, parseWeeksExpr, planIds, readPlanner,
-  validPlannerCourse, writePlanner, type PlannerCourse, type PlannerState,
+  clonePlan, detectPlannerConflicts, emptyPlanner, parsePastedCourseText, parseWeeksExpr, planIds, readPlanner, summarizePlans,
+  validPlannerCourse, writePlanner, type PlannerCourse, type PlannerState, type PlannerSlot, type PlanId,
 } from '../coursePlannerStore'
 import MikuIcons from '../components/MikuIcons.vue'
 import MikuDecor from '../components/MikuDecor.vue'
@@ -53,16 +53,26 @@ watch(planner, (state) => {
 const activePlan = computed(() => planner.value.plans[planner.value.activePlan])
 const planAnalysis = computed(() =>
   detectPlannerConflicts(activePlan.value.courses, props.timetable.courses, activePlan.value.overlayCurrentTimetable))
+const summaries = computed(() => summarizePlans(planner.value, props.timetable.courses))
+const formOpen = ref(false)
+const pasteOpen = ref(false)
+const pasted = ref('')
+const pasteMessage = ref('')
+const cloneTarget = ref<PlanId>('B')
+function blankSlot(): PlannerSlot {
+  return { dayOfWeek: 1, startSection: 1, sectionSpan: 2, weeksExpr: '1-16', weeksBitmap: parseWeeksExpr('1-16') }
+}
 function blankCandidate(): PlannerCourse {
   return {
     id: '', courseName: '', courseCode: '', classCode: '', teacher: '', credit: 1,
-    dayOfWeek: 1, startSection: 1, sectionSpan: 2, weeksExpr: '1-16', weeksBitmap: 0,
+    slots: [blankSlot()],
     priority: 'normal', enabled: true,
   }
 }
 const candidateDraft = ref<PlannerCourse>(blankCandidate())
 const candidateError = ref('')
 watch(() => planner.value.activePlan, () => {
+  cloneTarget.value = planner.value.activePlan === 'A' ? 'B' : 'A'
   candidateDraft.value = blankCandidate()
   candidateError.value = ''
 })
@@ -71,7 +81,7 @@ function saveCandidate() {
     ...candidateDraft.value,
     id: candidateDraft.value.id || Date.now().toString(36) + Math.random().toString(36).slice(2),
     courseName: candidateDraft.value.courseName.trim(),
-    weeksBitmap: parseWeeksExpr(candidateDraft.value.weeksExpr),
+    slots: candidateDraft.value.slots.map(s => ({ ...s, weeksBitmap: parseWeeksExpr(s.weeksExpr) })),
   }
   if (!validPlannerCourse(item)) {
     candidateError.value = '请检查课程名、学分、星期、节次及周次表达式。'
@@ -82,6 +92,27 @@ function saveCandidate() {
   else activePlan.value.courses.splice(index, 1, item)
   candidateDraft.value = blankCandidate()
   candidateError.value = ''
+  formOpen.value = false
+}
+function recognizePaste() {
+  const result = parsePastedCourseText(pasted.value)
+  candidateDraft.value = { ...result.draft, slots: result.draft.slots.length ? result.draft.slots : [blankSlot()] }
+  pasteMessage.value = result.matchedFields.join('、') + '：' + result.warning
+  formOpen.value = true
+  pasteOpen.value = false
+}
+function copyPlan() {
+  if (cloneTarget.value === planner.value.activePlan) return
+  if (planner.value.plans[cloneTarget.value].courses.length &&
+    !window.confirm('目标方案已有课程，复制将覆盖目标方案。继续？')) return
+  planner.value = clonePlan(planner.value, planner.value.activePlan, cloneTarget.value)
+  planner.value.activePlan = cloneTarget.value
+}
+function editCandidate(course: PlannerCourse) {
+  candidateDraft.value = structuredClone(JSON.parse(JSON.stringify(course)) as PlannerCourse)
+  candidateError.value = ''
+  formOpen.value = true
+  pasteMessage.value = ''
 }
 function deleteCandidate(id: string) {
   activePlan.value.courses = activePlan.value.courses.filter(c => c.id !== id)
@@ -155,6 +186,20 @@ async function exportCalendar() {
   }
 }
 const selectedCourse = ref<Course | null>(null)
+const previewCourse = computed(() => {
+  const id = selectedCourse.value?.id
+  return activePlan.value.courses.find(c => c.slots.some((_, i) => id === 'planner:' + c.id + ':' + i))
+})
+function previewHasConflict(id: string) {
+  return activePlan.value.courses.some(c => planAnalysis.value.conflictingCourseIds.includes(c.id)
+    && c.slots.some((_, i) => id === 'planner:' + c.id + ':' + i))
+}
+const previewConflicts = computed(() => planAnalysis.value.conflicts.filter(c =>
+  c.firstId === previewCourse.value?.id || (c.type === 'candidate-candidate' && c.secondId === previewCourse.value?.id)))
+function disablePreview() {
+  if (previewCourse.value) previewCourse.value.enabled = false
+  closeCourseDetail()
+}
 const modalDialogEl = ref<HTMLElement | null>(null)
 let lastTriggerEl: HTMLElement | null = null
 
@@ -273,7 +318,7 @@ watch(
 const totalWeeks = computed(() => props.timetable.term?.totalWeeks ?? 18)
 const dayLabels = ['一', '二', '三', '四', '五', '六', '日']
 const sections = computed(() => {
-  const maxEnd = props.timetable.courses.reduce(
+  const maxEnd = gridCourses.value.reduce(
     (m, c) => Math.max(m, c.startSection + c.sectionSpan - 1),
     10,
   )
@@ -337,8 +382,16 @@ const heroCourse = computed(() => {
   return null
 })
 
+const gridCourses = computed<Course[]>(() => {
+  const previews: Course[] = activePlan.value.showOnTimetable ? activePlan.value.courses.filter(c => c.enabled)
+    .flatMap(c => c.slots.map((s, i) => ({
+      id: 'planner:' + c.id + ':' + i, termId: '', name: c.courseName, teacher: c.teacher,
+      location: '拟选 · ' + c.credit + ' 学分', note: '', colorIndex: 0, ...s,
+    }))) : []
+  return [...props.timetable.courses, ...previews]
+})
 const activeCourses = computed(() =>
-  props.timetable.courses.filter((c) => isCourseActiveInWeek(c.weeksBitmap, selectedWeek.value)),
+  gridCourses.value.filter((c) => isCourseActiveInWeek(c.weeksBitmap, selectedWeek.value)),
 )
 
 const nearestActiveWeek = computed<number | null>(() => {
@@ -412,7 +465,7 @@ const conflictCount = computed(() =>
 const visibleDays = computed<number[]>(() => {
   const days = [1, 2, 3, 4, 5]
   for (const d of [6, 7]) {
-    if (props.timetable.courses.some((c) => c.dayOfWeek === d)) days.push(d)
+    if (gridCourses.value.some((c) => c.dayOfWeek === d)) days.push(d)
   }
   if (props.timetable.courses.length === 0) return [1, 2, 3, 4, 5, 6, 7]
   return days
@@ -616,93 +669,79 @@ function isTodayLane(day: number): boolean {
       <span v-if="exportMessage" role="status" class="text-[12px] break-words">{{ exportMessage }}</span>
     </div>
     <details class="glass-panel rounded-3xl p-4 min-w-0">
-      <summary class="cursor-pointer font-semibold break-words">选课辅助沙盒（本地排课 + 课程号清单）</summary>
-      <div class="mt-3 space-y-4 min-w-0">
-        <p class="rounded-xl bg-[#F59E0B]/15 p-3 text-sm font-semibold">纯本地排课与快捷复制，选课请在官方教务系统手动完成</p>
-        <p v-if="plannerWarning" role="alert" class="text-sm text-[#B5165B]">{{ plannerWarning }}</p>
-        <div class="flex flex-wrap gap-2" aria-label="选课方案">
-          <button v-for="(id, index) in planIds" :key="id" type="button" class="chip"
-            :class="planner.activePlan === id ? 'miku-btn-primary' : ''"
-            :aria-pressed="planner.activePlan === id" @click="planner.activePlan = id">
-            方案 {{ id }} · {{ ['首选', '备选 1', '备选 2'][index] }}
-          </button>
-        </div>
-        <label class="flex items-center gap-2 text-sm">
-          <input v-model="activePlan.overlayCurrentTimetable" type="checkbox" />
-          叠加当前课表检测冲突
-        </label>
-        <p class="text-sm break-words" role="status">
-          已启用 {{ activePlan.courses.filter(c => c.enabled).length }} 门 ·
-          候选 {{ planAnalysis.totalCredits.toFixed(2) }} 学分 ·
-          {{ planAnalysis.conflicts.length }} 对冲突
-        </p>
-        <ul v-if="planAnalysis.conflicts.length" class="space-y-1 text-sm min-w-0">
-          <li v-for="(conflict, index) in planAnalysis.conflicts" :key="index"
-            class="rounded-xl bg-[#E12885]/12 p-2 break-words">
-            {{ conflict.firstName }} 与 {{ conflict.secondName }}
-            （{{ conflict.type === 'candidate-timetable' ? '当前课表' : '候选课' }}）·
-            周{{ dayLabels[conflict.dayOfWeek - 1] }} 第 {{ conflict.startSection }}–{{ conflict.endSection }} 节 ·
-            第 {{ conflict.overlappingWeeks.join('、') }} 周
-          </li>
-        </ul>
-
-        <form class="grid gap-2 min-w-0 sm:grid-cols-2" @submit.prevent="saveCandidate">
-          <label class="min-w-0 text-sm">课程名
-            <input v-model="candidateDraft.courseName" required class="glass-input rounded-xl p-2 w-full min-w-0" />
-          </label>
-          <label class="min-w-0 text-sm">教师
-            <input v-model="candidateDraft.teacher" class="glass-input rounded-xl p-2 w-full min-w-0" />
-          </label>
-          <label class="min-w-0 text-sm">课程号
-            <input v-model="candidateDraft.courseCode" class="glass-input rounded-xl p-2 w-full min-w-0" />
-          </label>
-          <label class="min-w-0 text-sm">教学班号
-            <input v-model="candidateDraft.classCode" class="glass-input rounded-xl p-2 w-full min-w-0" />
-          </label>
-          <label class="min-w-0 text-sm">学分
-            <input v-model.number="candidateDraft.credit" type="number" min="0" max="30" step="any" required class="glass-input rounded-xl p-2 w-full min-w-0" />
-          </label>
-          <label class="min-w-0 text-sm">星期
-            <select v-model.number="candidateDraft.dayOfWeek" class="glass-input rounded-xl p-2 w-full min-w-0">
-              <option v-for="(day, index) in dayLabels" :key="day" :value="index + 1">周{{ day }}</option>
-            </select>
-          </label>
-          <label class="min-w-0 text-sm">起始节次
-            <input v-model.number="candidateDraft.startSection" type="number" min="1" max="14" required class="glass-input rounded-xl p-2 w-full min-w-0" />
-          </label>
-          <label class="min-w-0 text-sm">连续节数
-            <input v-model.number="candidateDraft.sectionSpan" type="number" min="1" max="6" required class="glass-input rounded-xl p-2 w-full min-w-0" />
-          </label>
-          <label class="min-w-0 text-sm">周次
-            <input v-model="candidateDraft.weeksExpr" placeholder="1-15(单)" required class="glass-input rounded-xl p-2 w-full min-w-0" />
-          </label>
-          <label class="min-w-0 text-sm">优先级
-            <select v-model="candidateDraft.priority" class="glass-input rounded-xl p-2 w-full min-w-0">
-              <option value="high">高</option><option value="normal">普通</option><option value="backup">备选</option>
-            </select>
-          </label>
+      <summary class="cursor-pointer font-semibold">选课辅助沙盒</summary>
+      <div class="mt-3 space-y-3 min-w-0">
+        <div class="rounded-2xl border border-[#39C5BB]/25 p-3 space-y-3 min-w-0">
+          <h3 class="font-semibold">选课快捷栏</h3>
           <div class="flex flex-wrap gap-2">
-            <button type="submit" class="chip">{{ candidateDraft.id ? '保存修改' : '添加候选课' }}</button>
-            <button v-if="candidateDraft.id" type="button" class="chip" @click="candidateDraft = blankCandidate()">取消编辑</button>
+            <button v-for="s in summaries" :key="s.id" type="button" class="chip" :class="planner.activePlan === s.id ? 'miku-btn-primary' : ''" :aria-pressed="planner.activePlan === s.id" @click="planner.activePlan = s.id">
+              方案 {{ s.id }} · {{ s.count }} 门 / {{ s.totalCredits }} 学分 / {{ s.conflicts }} 冲突
+            </button>
           </div>
-          <p v-if="candidateError" role="alert" class="text-sm text-[#B5165B]">{{ candidateError }}</p>
-        </form>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" class="miku-btn-primary rounded-xl px-3 py-2" @click="emit('open-app', 'builtin:jwxt')">打开官方教务系统</button>
+            <button type="button" class="chip" @click="formOpen = !formOpen; if (formOpen) { candidateDraft = blankCandidate(); candidateError = ''; pasteMessage = '' }">+ 添加课程</button>
+            <button type="button" class="chip" @click="pasteOpen = !pasteOpen">粘贴识别</button>
+            <select v-model="cloneTarget" aria-label="复制目标方案" class="glass-input rounded-xl p-2 min-w-0">
+              <option v-for="id in planIds.filter(id => id !== planner.activePlan)" :key="id" :value="id">方案 {{ id }}</option>
+            </select>
+            <button type="button" class="chip" :disabled="cloneTarget === planner.activePlan" @click="copyPlan">复制到备选方案</button>
+          </div>
+          <div class="flex flex-wrap gap-3 text-sm">
+            <label class="flex items-center gap-2"><input v-model="activePlan.showOnTimetable" type="checkbox" />课表预览</label>
+            <label class="flex items-center gap-2"><input v-model="activePlan.overlayCurrentTimetable" type="checkbox" />叠加当前课表检测冲突</label>
+          </div>
+          <p class="text-xs">纯本地排课；请在官方教务系统手动选课。</p>
+          <p v-if="plannerWarning" role="alert" class="text-sm text-[#B5165B]">{{ plannerWarning }}</p>
+        </div>
         <div v-for="course in activePlan.courses" :key="course.id" class="rounded-xl border border-[#39C5BB]/25 p-3 space-y-2 min-w-0">
           <label class="flex items-center gap-2 min-w-0 text-sm">
             <input v-model="course.enabled" type="checkbox" />
             <span class="break-words font-semibold">{{ course.courseName }}</span>
+            <span v-if="planAnalysis.conflictingCourseIds.includes(course.id)" class="text-[#E12885]">冲突</span>
           </label>
-          <p class="text-xs break-words">周{{ dayLabels[course.dayOfWeek - 1] }} · 第 {{ course.startSection }}–{{ course.startSection + course.sectionSpan - 1 }} 节 · {{ course.weeksExpr }} · {{ course.credit }} 学分</p>
-          <p class="text-xs break-words">教师 {{ course.teacher || '--' }} · 优先级 {{ ({ high: '高', normal: '普通', backup: '备选' })[course.priority] }}</p>
-          <p class="text-xs break-words">课程号 {{ course.courseCode || '--' }} · 教学班号 {{ course.classCode || '--' }}</p>
+          <p class="text-xs break-words">{{ course.credit }} 学分 · 教师 {{ course.teacher || '--' }} · 优先级 {{ ({ high: '高', normal: '普通', backup: '备选' })[course.priority] }}</p>
+          <p v-for="(slot, i) in course.slots" :key="i" class="text-xs break-words">周{{ dayLabels[slot.dayOfWeek - 1] }} · 第 {{ slot.startSection }}–{{ slot.startSection + slot.sectionSpan - 1 }} 节 · {{ slot.weeksExpr }}</p>
           <div class="flex flex-wrap gap-2">
-            <button type="button" class="chip disabled:opacity-40" :disabled="!course.courseCode.trim()" @click="copyCourseCode(course.courseCode)">复制课程号</button>
-            <button type="button" class="chip disabled:opacity-40" :disabled="!course.classCode.trim()" @click="copyCourseCode(course.classCode)">复制教学班号</button>
-            <button type="button" class="chip" @click="candidateDraft = { ...course }; candidateError = ''">编辑</button>
+            <button type="button" class="chip disabled:opacity-40" :disabled="!course.courseCode" @click="copyCourseCode(course.courseCode)">复制课号</button>
+            <button type="button" class="chip disabled:opacity-40" :disabled="!course.classCode" @click="copyCourseCode(course.classCode)">复制班号</button>
+            <button type="button" class="chip" @click="editCandidate(course)">编辑</button>
             <button type="button" class="chip" @click="deleteCandidate(course.id)">删除</button>
           </div>
         </div>
-        <button type="button" class="chip" @click="emit('open-app', 'builtin:jwxt')">打开官方教务系统</button>
+        <ul v-if="planAnalysis.conflicts.length" class="space-y-1 text-sm min-w-0">
+          <li v-for="(c, i) in planAnalysis.conflicts" :key="i" class="rounded-xl bg-[#E12885]/12 p-2 break-words">{{ c.firstName }} 与 {{ c.secondName }} · 周{{ dayLabels[c.dayOfWeek - 1] }} 第 {{ c.startSection }}–{{ c.endSection }} 节 · 第 {{ c.overlappingWeeks.join('、') }} 周</li>
+        </ul>
+        <form v-if="pasteOpen" class="space-y-2 min-w-0" @submit.prevent="recognizePaste">
+          <label class="text-sm">粘贴教务课程文本<textarea v-model="pasted" required class="glass-input rounded-xl p-2 w-full min-w-0" rows="4" /></label>
+          <button type="submit" class="chip">识别并填写草稿</button>
+        </form>
+        <form v-if="formOpen" class="grid gap-2 min-w-0 sm:grid-cols-2" @submit.prevent="saveCandidate">
+          <p v-if="pasteMessage" role="status" class="text-sm break-words sm:col-span-2">{{ pasteMessage }}</p>
+          <label class="min-w-0 text-sm">课程名<input v-model="candidateDraft.courseName" required class="glass-input rounded-xl p-2 w-full min-w-0" /></label>
+          <label class="min-w-0 text-sm">教师<input v-model="candidateDraft.teacher" class="glass-input rounded-xl p-2 w-full min-w-0" /></label>
+          <label class="min-w-0 text-sm">课程号<input v-model="candidateDraft.courseCode" class="glass-input rounded-xl p-2 w-full min-w-0" /></label>
+          <label class="min-w-0 text-sm">教学班号<input v-model="candidateDraft.classCode" class="glass-input rounded-xl p-2 w-full min-w-0" /></label>
+          <label class="min-w-0 text-sm">学分<input v-model.number="candidateDraft.credit" type="number" min="0" max="30" step="any" required class="glass-input rounded-xl p-2 w-full min-w-0" /></label>
+          <label class="min-w-0 text-sm">优先级<select v-model="candidateDraft.priority" class="glass-input rounded-xl p-2 w-full min-w-0"><option value="high">高</option><option value="normal">普通</option><option value="backup">备选</option></select></label>
+          <div v-for="(slot, i) in candidateDraft.slots" :key="i" class="space-y-2 rounded-xl border border-[#39C5BB]/25 p-2 min-w-0 sm:col-span-2">
+            <div class="flex flex-wrap justify-between gap-2"><span>时间段 {{ i + 1 }}</span><button v-if="candidateDraft.slots.length > 1" type="button" class="chip" @click="candidateDraft.slots.splice(i, 1)">删除单段</button></div>
+            <div class="grid grid-cols-2 gap-2 min-w-0">
+              <label class="min-w-0 text-sm">星期<select v-model.number="slot.dayOfWeek" class="glass-input rounded-xl p-2 w-full min-w-0"><option v-for="(day, index) in dayLabels" :key="day" :value="index + 1">周{{ day }}</option></select></label>
+              <label class="min-w-0 text-sm">周次<input v-model="slot.weeksExpr" required class="glass-input rounded-xl p-2 w-full min-w-0" /></label>
+              <label class="min-w-0 text-sm">起始节次<input v-model.number="slot.startSection" type="number" min="1" max="14" required class="glass-input rounded-xl p-2 w-full min-w-0" /></label>
+              <label class="min-w-0 text-sm">连续节数<input v-model.number="slot.sectionSpan" type="number" min="1" max="6" required class="glass-input rounded-xl p-2 w-full min-w-0" /></label>
+            </div>
+            <div class="flex flex-wrap gap-1"><button v-for="start in [1, 3, 5, 7, 9]" :key="start" type="button" class="chip" @click="slot.startSection = start; slot.sectionSpan = 2">{{ start }}-{{ start + 1 }}节</button></div>
+            <div class="flex flex-wrap gap-1"><button v-for="expr in ['1-16周', '1-15(单)', '2-16(双)', '1-8周', '9-16周']" :key="expr" type="button" class="chip" @click="slot.weeksExpr = expr">{{ expr }}</button></div>
+          </div>
+          <div class="flex flex-wrap gap-2 sm:col-span-2">
+            <button v-if="candidateDraft.slots.length < 4" type="button" class="chip" @click="candidateDraft.slots.push(blankSlot())">+ 添加上课时间段</button>
+            <button type="submit" class="miku-btn-primary rounded-xl px-3 py-2">{{ candidateDraft.id ? '保存修改' : '添加候选课' }}</button>
+            <button type="button" class="chip" @click="formOpen = false">取消</button>
+          </div>
+          <p v-if="candidateError" role="alert" class="text-sm text-[#B5165B]">{{ candidateError }}</p>
+        </form>
       </div>
     </details>
 
@@ -755,7 +794,7 @@ function isTodayLane(day: number): boolean {
           {{ conflictCount }} 门时间冲突
         </span>
         <span v-else class="text-[12px] text-[#3B5B64] dark:text-[#9CC7CC] tabular-nums whitespace-nowrap px-1">
-          本周 {{ activeCourses.length }} 门课
+          本周 {{ activeCourses.filter(c => !c.id.startsWith('planner:')).length }} 门真实课 · {{ activeCourses.filter(c => c.id.startsWith('planner:')).length }} 段拟选
         </span>
       </div>
     </div>
@@ -869,6 +908,8 @@ function isTodayLane(day: number): boolean {
               :class="[
                 courseClass(item.course),
                 isNarrow ? 'px-1 pt-1 pb-1' : 'px-1.5 py-1.5',
+                item.course.id.startsWith('planner:') ? 'border-dashed border-[#39C5BB] bg-[#39C5BB]/20' : '',
+                previewHasConflict(item.course.id) ? 'ring-2 ring-[#E12885]' : '',
                 item.hasConflict ? 'ring-1 ring-[#E12885]/70' : '',
               ]"
               :style="{
@@ -883,6 +924,10 @@ function isTodayLane(day: number): boolean {
                 :style="courseAccent(item.course)"
                 aria-hidden="true"
               />
+              <span
+                v-if="item.course.id.startsWith('planner:')"
+                class="text-[10px] font-semibold pl-1"
+              >拟选 <span v-if="previewHasConflict(item.course.id)" class="text-[#E12885]">冲突</span></span>
               <span
                 v-if="item.hasConflict"
                 class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#E12885]"
@@ -974,6 +1019,17 @@ function isTodayLane(day: number): boolean {
               <dd class="font-medium text-right">{{ selectedCourse.note }}</dd>
             </div>
           </dl>
+
+          <div v-if="previewCourse" class="mt-4 space-y-2 text-sm break-words">
+            <p>拟选 · 课程号 {{ previewCourse.courseCode || '--' }} · 教学班号 {{ previewCourse.classCode || '--' }}</p>
+            <p>优先级 {{ ({ high: '高', normal: '普通', backup: '备选' })[previewCourse.priority] }}</p>
+            <p v-for="(c, i) in previewConflicts" :key="i" class="text-[#E12885]">冲突：{{ c.firstName }} 与 {{ c.secondName }} · 周{{ dayLabels[c.dayOfWeek - 1] }} 第 {{ c.startSection }}–{{ c.endSection }} 节</p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="chip" :disabled="!previewCourse.courseCode" @click="copyCourseCode(previewCourse.courseCode)">复制课程号</button>
+              <button type="button" class="chip" :disabled="!previewCourse.classCode" @click="copyCourseCode(previewCourse.classCode)">复制教学班号</button>
+              <button type="button" class="chip" @click="disablePreview">在当前方案中停用</button>
+            </div>
+          </div>
 
           <div v-if="conflictingCourses.length > 0" class="mt-4 space-y-2">
             <div class="text-[12px] font-semibold text-[#A61458] dark:text-[#FF99C8]">
