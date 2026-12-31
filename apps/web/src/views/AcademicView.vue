@@ -2,6 +2,11 @@
 import { computed, ref, watch } from 'vue'
 import type { Exam, GpaScale, GpaSummary, ModuleSyncStatus, ProviderMode, Score } from '../types'
 import { api, downloadOrShareIcs } from '../api/client'
+import {
+  calculateGpaSummary, calculateGpaTotals, emptySimulator, isValidPlanned,
+  readSimulator, solveTargetGpa, validSimScore, writeSimulator,
+  type PlannedCourse, type SimulatorState,
+} from '../gpaSimulator'
 import MikuIcons from '../components/MikuIcons.vue'
 import MikuDecor from '../components/MikuDecor.vue'
 
@@ -66,6 +71,76 @@ async function deleteExam(id: string) {
 const scale = ref<GpaScale>(props.initialGpa.scale || 'standard4')
 const selectedTerm = ref<string>('all')
 const excludedIds = ref<string[]>([])
+const simulator = ref<SimulatorState>(emptySimulator())
+const simulatorWarning = ref('')
+try {
+  const loaded = readSimulator(window.localStorage)
+  simulator.value = loaded.state
+  simulatorWarning.value = loaded.warning
+} catch {
+  simulatorWarning.value = '无法访问本地模拟存储。'
+}
+watch(simulator, (state) => {
+  try {
+    writeSimulator(window.localStorage, state)
+    simulatorWarning.value = ''
+  } catch {
+    simulatorWarning.value = '模拟数据保存失败，当前修改仅在本次会话有效。'
+  }
+}, { deep: true })
+
+const draft = ref<PlannedCourse>({ id: '', courseName: '', credit: 1, scoreRaw: '' })
+const overrideDrafts = ref<Record<string, string>>({ ...simulator.value.retakeOverrides })
+const simError = ref('')
+const targetGpa = ref(3.5)
+const plannedCredits = ref(10)
+const simTotals = computed(() =>
+  calculateGpaTotals(filteredScores.value, scale.value, excludedIds.value, simulator.value))
+const currentSummary = computed(() =>
+  calculateGpaSummary(filteredScores.value, scale.value, excludedIds.value))
+const targetResult = computed(() => solveTargetGpa({
+  baseWeightedPoints: simTotals.value.weightedPoints,
+  baseCredits: simTotals.value.credits,
+  targetGpa: Number(targetGpa.value),
+  plannedCredits: Number(plannedCredits.value),
+  scale: scale.value,
+}))
+function savePlanned() {
+  const item = { ...draft.value, courseName: draft.value.courseName.trim(),
+    scoreRaw: draft.value.scoreRaw.trim(), id: draft.value.id || Date.now().toString(36) + Math.random().toString(36).slice(2) }
+  if (!isValidPlanned(item)) {
+    simError.value = '请填写课程名、0 至 30 之间的正数学分及有效成绩。'
+    return
+  }
+  const index = simulator.value.planned.findIndex((p) => p.id === item.id)
+  if (index < 0) simulator.value.planned.push(item)
+  else simulator.value.planned.splice(index, 1, item)
+  draft.value = { id: '', courseName: '', credit: 1, scoreRaw: '' }
+  simError.value = ''
+}
+function setOverride(id: string, event: Event) {
+  const raw = (event.target as HTMLInputElement).value
+  overrideDrafts.value[id] = raw
+  const value = raw.trim()
+  if (!value) {
+    delete simulator.value.retakeOverrides[id]
+    simError.value = ''
+  } else if (validSimScore(value)) {
+    simulator.value.retakeOverrides[id] = value
+    simError.value = ''
+  } else simError.value = '模拟成绩须为 0–100 或有效等级。'
+}
+function resetSimulator() {
+  simulator.value = emptySimulator()
+  overrideDrafts.value = {}
+  draft.value = { id: '', courseName: '', credit: 1, scoreRaw: '' }
+  simError.value = ''
+}
+function restoreOverride(id: string) {
+  delete simulator.value.retakeOverrides[id]
+  delete overrideDrafts.value[id]
+  simError.value = ''
+}
 const gpa = ref<GpaSummary>(props.initialGpa)
 let reqSeq = 0
 
@@ -341,6 +416,80 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
           {{ t === 'all' ? '全部学期' : t }}
         </button>
       </div>
+
+      <details class="glass-panel rounded-3xl p-4 min-w-0">
+        <summary class="cursor-pointer font-semibold">GPA 模拟与目标反推</summary>
+        <div class="mt-3 space-y-4 min-w-0">
+          <p class="rounded-xl bg-[#F59E0B]/15 p-3 text-sm font-semibold">仅本地模拟，不影响真实成绩</p>
+          <p v-if="simulatorWarning" role="alert" class="text-sm text-[#B5165B]">{{ simulatorWarning }}</p>
+          <p class="text-sm break-words">
+            当前 GPA {{ currentSummary.courseCount ? currentSummary.gpa.toFixed(3) : '--' }}
+            → 模拟 GPA {{ simTotals.summary.courseCount ? simTotals.summary.gpa.toFixed(3) : '--' }}
+            （Δ {{ (simTotals.summary.gpa - currentSummary.gpa).toFixed(3) }}）
+          </p>
+          <p class="text-sm">模拟加权均分 {{ simTotals.summary.weightedAvgScore.toFixed(2) }} · 模拟总学分 {{ simTotals.summary.totalCredits.toFixed(2) }}</p>
+          <button type="button" class="chip" @click="resetSimulator">重置全部模拟</button>
+          <p v-if="simError" role="alert" class="text-sm text-[#B5165B]">{{ simError }}</p>
+
+          <section class="space-y-2 min-w-0">
+            <h3 class="font-semibold">预期新课</h3>
+            <form class="grid gap-2 min-w-0 sm:grid-cols-3" @submit.prevent="savePlanned">
+              <label class="min-w-0 text-sm">课程名
+                <input v-model="draft.courseName" class="glass-pill rounded-xl p-2 w-full min-w-0" required />
+              </label>
+              <label class="min-w-0 text-sm">学分
+                <input v-model.number="draft.credit" type="number" min="0" max="30" step="any" class="glass-pill rounded-xl p-2 w-full min-w-0" required />
+              </label>
+              <label class="min-w-0 text-sm">预期成绩
+                <input v-model="draft.scoreRaw" placeholder="如 85 或 良好" class="glass-pill rounded-xl p-2 w-full min-w-0" required />
+              </label>
+              <div class="flex flex-wrap gap-2">
+                <button class="chip" type="submit">{{ draft.id ? '保存修改' : '添加课程' }}</button>
+                <button v-if="draft.id" class="chip" type="button" @click="draft = { id: '', courseName: '', credit: 1, scoreRaw: '' }">取消编辑</button>
+              </div>
+            </form>
+            <div v-for="p in simulator.planned" :key="p.id" class="flex flex-wrap items-center gap-2 text-sm min-w-0">
+              <span class="min-w-0 break-words">{{ p.courseName }} · {{ p.credit }} 学分 · {{ p.scoreRaw }}</span>
+              <button type="button" class="chip" @click="draft = { ...p }">编辑</button>
+              <button type="button" class="chip" @click="simulator.planned = simulator.planned.filter(x => x.id !== p.id)">删除</button>
+            </div>
+          </section>
+
+          <section class="space-y-2 min-w-0">
+            <h3 class="font-semibold">模拟重修与改分</h3>
+            <p class="text-xs">跟随当前学期和课程勾选；已排除课程不计入模拟。</p>
+            <div v-for="s in filteredScores.filter(x => !excludedIds.includes(x.id))" :key="s.id"
+              class="flex flex-wrap items-center gap-2 min-w-0 text-sm">
+              <label class="flex flex-wrap items-center gap-2 min-w-0">
+                <span class="break-words">{{ s.courseName }}（原 {{ s.scoreRaw }}）</span>
+                <input :value="overrideDrafts[s.id] ?? ''" @input="setOverride(s.id, $event)"
+                  placeholder="模拟成绩" class="glass-pill rounded-xl p-2 w-28 max-w-full min-w-0" />
+              </label>
+              <button v-if="overrideDrafts[s.id]" type="button" class="chip"
+                @click="restoreOverride(s.id)">恢复原分</button>
+            </div>
+          </section>
+
+          <section class="space-y-2 min-w-0">
+            <h3 class="font-semibold">目标 GPA 反推</h3>
+            <p class="text-xs">以当前模拟结果为基础，计算额外计划学分所需的平均绩点。</p>
+            <div class="grid gap-2 min-w-0 sm:grid-cols-2">
+              <label class="min-w-0 text-sm">目标 GPA
+                <input v-model.number="targetGpa" type="number" min="0" :max="scale === 'scale5' ? 5 : 4" step="any" class="glass-pill rounded-xl p-2 w-full min-w-0" />
+              </label>
+              <label class="min-w-0 text-sm">额外计划学分
+                <input v-model.number="plannedCredits" type="number" min="0.01" step="any" class="glass-pill rounded-xl p-2 w-full min-w-0" />
+              </label>
+            </div>
+            <p role="status" class="text-sm break-words">
+              {{ targetResult.status === 'invalid' ? '请输入有效目标和正数学分。'
+                : targetResult.status === 'already_met' ? '已达到目标所需水平。'
+                : targetResult.status === 'unreachable' ? '所需均绩超过制式上限。'
+                : '所需平均绩点 ' + targetResult.required?.toFixed(3) }}
+            </p>
+          </section>
+        </div>
+      </details>
 
       <!-- Score List (native <label> for keyboard/SR accessibility, NO backdrop-filter on .glass-tile) -->
       <div v-if="filteredScores.length > 0" class="glass-panel rounded-3xl overflow-hidden">
