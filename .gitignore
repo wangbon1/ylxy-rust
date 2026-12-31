@@ -23,6 +23,8 @@ src-tauri/gen/android/tauri.settings.gradle
 *.dll
 *.so
 *.pdb
+*.zip
+SHA256SUMS.txt
 
 # Keys, secrets, local caches, and packet captures
 *.keystore
