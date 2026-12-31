@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-31
+
+### Added
+- 接入已核验「校园地图」公开免登入口（高德地图 `https://m.amap.com/detail/index/poiid=B03900000C`，零 Cookie 系统浏览器打开），并将 `校园地图` 移出待接入清单（`PENDING_CAMPUS_SERVICES` 精简至 4 项）。
+- 接入移动校园公开免 Cookie「学校简介」接口（`http://m.yulinu.edu.cn:8080/mobileapi_ydxy/open/schoolIntro/index` 及 4 个白名单子模块：校旗、学校精神、校训、学校简介），服务端使用 `scraper` 提取纯文本段落，前端零 `v-html` 安全展示。
+- 空闲教室弹窗新增实测校区下拉选择（校本部 `1`、科创校区 `10`、榆林师范 `4` 等 10 项）与常用楼号代码提示。
+
+### Changed
+- 依据统一门户（`newportal.yulinu.edu.cn:4106`）实测结果，将「研究生系统」内置入口切换至正式 CAS SSO 入口 `http://yjsgl.yulinu.edu.cn/api/casLogin/yulin`（实测 302 跳转 `cas.yulinu.edu.cn`）。
+- 依据图书馆个人中心（`mfindyulinu.libsp.cn` / `findyulinu.libsp.cn`）实测结果，补充说明「无独立借阅报告页，个人中心含当前借阅、借阅历史与借阅统计图表」。
+
+### Fixed
+- 修复正方教务 V9.0 空闲教室实网查询协议：`parse_jwxt_free_classrooms_json` 优先读取实网键名 `totalResult`（兼容回退 `totalCount`），查询表单补全 `xqh_id`、`gnmkdm=N2155`、`queryModel.sortName=cdbh`、`queryModel.sortOrder=asc` 及空过滤字段，并放宽中文楼号代码校验（如 `逸`、`联`、`操场`）。
+
 ## [0.2.3] - 2026-12-30
 
 ### Fixed

@@ -435,7 +435,10 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Footer -->
-        <div class="px-5 pt-3 sheet-safe-bottom sm:pb-4 border-t border-[#39C5BB]/18 dark:border-[#7AF2E8]/14 flex items-center justify-between gap-3 shrink-0">
+        <div class="px-5 pt-3 sheet-safe-bottom sm:pb-4 border-t border-[#39C5BB]/18 dark:border-[#7AF2E8]/14 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <span class="text-[11px] text-[#3B5B64] dark:text-[#9CC7CC]">
+            「我的借阅」个人中心含当前借阅、借阅历史与借阅统计图表（无独立借阅报告页）。
+          </span>
           <button
             type="button"
             class="chip"

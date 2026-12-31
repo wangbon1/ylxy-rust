@@ -9,9 +9,10 @@ import {
   findBuiltinServiceTitle,
 } from '../src/servicesCatalog.ts'
 
-test('VERIFIED_BUILTIN_SERVICES 包含已核验的 9 个 ID 及正确启动通道', () => {
+test('VERIFIED_BUILTIN_SERVICES 包含已核验的 10 个 ID 及正确启动通道', () => {
   const byId = Object.fromEntries(VERIFIED_BUILTIN_SERVICES.map((item) => [item.id, item]))
   assert.deepEqual(Object.keys(byId).sort(), [
+    'builtin:campus-map',
     'builtin:hqbx',
     'builtin:jwxt',
     'builtin:library-borrow',
@@ -24,9 +25,10 @@ test('VERIFIED_BUILTIN_SERVICES 包含已核验的 9 个 ID 及正确启动通�
   ])
   assert.equal(byId['builtin:jwxt'].lane, 'in_app')
   assert.equal(byId['builtin:yjsgl'].lane, 'in_app')
-  assert.equal(byId['builtin:yjsgl'].description, '研究生院应用平台 · 校内免登入口')
+  assert.equal(byId['builtin:yjsgl'].description, '研究生院应用平台 · CAS 免登入口')
   assert.equal(byId['builtin:ywtb'].lane, 'in_app')
   for (const id of [
+    'builtin:campus-map',
     'builtin:hqbx',
     'builtin:library-borrow',
     'builtin:library-opac',
@@ -64,29 +66,28 @@ test('filterAvailableBuiltinServices 去重、按模式门控并支持搜索与�
   assert.deepEqual(mailOnly.map((s) => s.id), ['builtin:mail'])
 })
 
-test('filterPendingServices 在实网未匹配时返回 5 项，在 mock/非全部分类/已匹配时隐藏', () => {
-  assert.equal(PENDING_CAMPUS_SERVICES.length, 5)
+test('filterPendingServices 在实网未匹配时返回 4 项，在 mock/非全部分类/已匹配时隐藏', () => {
+  assert.equal(PENDING_CAMPUS_SERVICES.length, 4)
   assert.deepEqual(filterPendingServices([], '', '全部', 'mock'), [])
   assert.deepEqual(filterPendingServices([], '', '教学教务', 'ylu_web'), [])
 
   const unmatched = filterPendingServices([], '', '全部', 'ylu_web')
   assert.deepEqual(unmatched.map((item) => [item.title, item.status]), [
-    ['借阅报告', '仅登录后可用'],
+    ['借阅报告', '无独立页 · 个人中心含借阅图表'],
     ['校园接诉即办', '校内App专用'],
     ['问卷调查', '待核实入口'],
     ['同学寄语', '待核实入口'],
-    ['校园地图', '证书异常待核实'],
   ])
 
   const syncedApps = [
-    { id: '2', title: '校园地图 ', category: '校园生活', url: '', iconKey: 'globe', description: '', pinned: false, sortOrder: 0 },
+    { id: '2', title: '问卷调查 ', category: '校园生活', url: '', iconKey: 'globe', description: '', pinned: false, sortOrder: 0 },
   ]
   const afterSync = filterPendingServices(syncedApps, '', '全部', 'ylu_web')
-  assert.equal(afterSync.length, 4)
-  assert.equal(afterSync.some((item) => item.title === '校园地图'), false)
+  assert.equal(afterSync.length, 3)
+  assert.equal(afterSync.some((item) => item.title === '问卷调查'), false)
 
   const searched = filterPendingServices(syncedApps, '核实入口', '全部', 'ylu_web')
-  assert.deepEqual(searched.map((item) => item.title), ['问卷调查', '同学寄语'])
+  assert.deepEqual(searched.map((item) => item.title), ['同学寄语'])
 })
 
 test('buildTodaySchedule 正确计算教学周、课程位图、非教学周、考试窗口与待办排序', () => {

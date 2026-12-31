@@ -16,6 +16,8 @@ import type {
   NotificationItem,
   OpenLightAppResult,
   ProviderMode,
+  SchoolIntroDetail,
+  SchoolIntroOverview,
   Score,
   SyncReport,
   TimetableData,
@@ -110,6 +112,9 @@ export const api = {
     call<FreeClassroomResult>('query_free_classrooms', { query }),
   fetchCampusDirectory: () => call<CampusDirectoryResult>('fetch_campus_directory'),
   fetchYwtbCatalog: () => call<YwtbOverview>('fetch_ywtb_catalog'),
+  fetchSchoolIntro: () => call<SchoolIntroOverview>('fetch_school_intro'),
+  fetchSchoolIntroModule: (moduleType: string) =>
+    call<SchoolIntroDetail>('fetch_school_intro_module', { moduleType }),
   refreshWidget: () => {
     window.YlxyAndroid?.refreshWidget()
   },

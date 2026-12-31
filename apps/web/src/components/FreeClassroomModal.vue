@@ -31,7 +31,21 @@ const dayOptions = [
   { value: 7, label: '周日' },
 ]
 
+const campusOptions = [
+  { value: '1', label: '校本部' },
+  { value: '10', label: '科创校区' },
+  { value: '4', label: '榆林师范' },
+  { value: '3', label: '研究生院' },
+  { value: '2', label: '绥德卫校' },
+  { value: '6', label: '延安卫校' },
+  { value: '7', label: '教育学院' },
+  { value: '8', label: '继续教育学院' },
+  { value: '9', label: '高等职业技术教育学院' },
+  { value: '54F7EA664D7DBDBAE065000000000001', label: '现代农业产业学院' },
+]
+
 const dialogEl = ref<HTMLElement | null>(null)
+const campusId = ref('1')
 const week = ref(1)
 const dayOfWeek = ref(1)
 const selectedPairs = ref<string[]>(['1-2'])
@@ -133,6 +147,7 @@ async function runQuery() {
   errorMsg.value = ''
   try {
     const data = await api.queryFreeClassrooms({
+      campusId: campusId.value,
       week: normalizedWeek,
       dayOfWeek: dayOfWeek.value,
       sections: selectedSections.value,
@@ -257,7 +272,18 @@ onBeforeUnmount(() => {
         <!-- Body -->
         <div class="px-5 py-4 space-y-4 overflow-y-auto flex-1 min-h-0">
           <form class="space-y-3" @submit.prevent="runQuery">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label class="block text-xs font-semibold text-[#3B5B64] dark:text-[#9CC7CC]">
+                校区
+                <select
+                  v-model="campusId"
+                  class="glass-input block mt-1 w-full rounded-2xl px-3.5 py-2 text-sm"
+                >
+                  <option v-for="c in campusOptions" :key="c.value" :value="c.value">
+                    {{ c.label }}
+                  </option>
+                </select>
+              </label>
               <label class="block text-xs font-semibold text-[#3B5B64] dark:text-[#9CC7CC]">
                 教学周（1–30）
                 <input
@@ -269,12 +295,12 @@ onBeforeUnmount(() => {
                 />
               </label>
               <label class="block text-xs font-semibold text-[#3B5B64] dark:text-[#9CC7CC]">
-                教学楼筛选（可选）
+                楼号/名称（可选）
                 <input
                   v-model="building"
                   type="text"
-                  maxlength="40"
-                  placeholder="例如：1号教学楼 / 逸夫楼"
+                  maxlength="20"
+                  placeholder="如：1 / E / 逸 / ZZL / NY / XH"
                   class="glass-input block mt-1 w-full rounded-2xl px-3.5 py-2 text-sm"
                 />
               </label>

@@ -2851,7 +2851,7 @@ mod tests {
 
         let expected_in_app = [
             ("builtin:jwxt", "教务系统", "http://jwxt.yulinu.edu.cn/sso/lyiotlogin"),
-            ("builtin:yjsgl", "研究生系统", "http://yjsgl.yulinu.edu.cn/"),
+            ("builtin:yjsgl", "研究生系统", "http://yjsgl.yulinu.edu.cn/api/casLogin/yulin"),
             ("builtin:ywtb", "一网通办", "http://ywtb.yulinu.edu.cn:5206/#/index"),
         ];
         for (id, title, url) in expected_in_app {
@@ -2885,6 +2885,11 @@ mod tests {
             ("builtin:library-opac", "图书馆统一检索", "https://findyulinu.libsp.cn/"),
             ("builtin:xuexitong", "学习通", "https://ylxy.mh.chaoxing.com/"),
             ("builtin:mail", "学院邮箱", "http://mail.yulinu.edu.cn/"),
+            (
+                "builtin:campus-map",
+                "校园地图",
+                "https://m.amap.com/detail/index/poiid=B03900000C",
+            ),
         ];
         for (id, title, url) in expected_external {
             let spec = resolve_builtin_service(id).expect("missing external builtin");
@@ -3111,6 +3116,7 @@ mod tests {
         assert!(compute_zfsoft_section_mask(&[13]).is_err());
 
         let parsed_val = serde_json::json!({
+            "totalResult": "12",
             "totalCount": "2",
             "items": [
                 { "cdbh": "YF302", "cdmc": "逸夫楼302", "jxlmc": "逸夫楼", "xqmc": "新校区", "cdlbmc": "多媒体", "zws": 120, "cdjylx": "自习" },
@@ -3118,12 +3124,84 @@ mod tests {
             ]
         });
         let (total, rooms) = parse_jwxt_free_classrooms_json(&parsed_val).unwrap();
-        assert_eq!(total, 2);
+        assert_eq!(total, 12);
         assert_eq!(rooms.len(), 2);
         assert_eq!(rooms[0].seats, 120);
         assert_eq!(rooms[0].building, "逸夫楼");
         assert_eq!(rooms[1].seats, 80);
         assert_eq!(rooms[1].building, "ZX");
+
+        let legacy_val = serde_json::json!({
+            "totalCount": "2",
+            "items": [
+                { "cdbh": "101", "cdmc": "101", "lh": "1", "xqmc": "校本部", "cdlbmc": "普通教室", "zws": 60 }
+            ]
+        });
+        let (legacy_total, _) = parse_jwxt_free_classrooms_json(&legacy_val).unwrap();
+        assert_eq!(legacy_total, 2);
+    }
+
+    #[test]
+    fn test_school_intro_parsers_and_whitelist() {
+        use crate::public_services::{parse_school_intro_index, parse_school_intro_module_html};
+
+        let index_json = serde_json::json!({
+            "code": "0",
+            "msg": "ok",
+            "data": {
+                "banner": "48f2479f-98a5-48ad-bf98-c5d1979f6a29",
+                "module": [
+                    {
+                        "URL": "/mobileapi_ydxy/open/schoolIntro/module?type=school_motto",
+                        "NAME": "校训",
+                        "ICON": null
+                    },
+                    {
+                        "URL": "/mobileapi_ydxy/open/schoolIntro/module?type=evil_type",
+                        "NAME": "恶意模块",
+                        "ICON": "bad/../../path"
+                    },
+                    {
+                        "URL": "/mobileapi_ydxy/open/schoolIntro/module?type=school_histroy",
+                        "NAME": "学校简介",
+                        "ICON": "0b5a4721-f2de-47d6-825f-147b620b0061"
+                    }
+                ]
+            }
+        });
+        let overview = parse_school_intro_index(&index_json).unwrap();
+        assert_eq!(
+            overview.banner_url.as_deref(),
+            Some("http://m.yulinu.edu.cn:8080/mobileapi_ydxy/open/image/48f2479f-98a5-48ad-bf98-c5d1979f6a29")
+        );
+        assert_eq!(overview.modules.len(), 2);
+        assert_eq!(overview.modules[0].module_type, "school_motto");
+        assert!(overview.modules[0].icon_url.is_none());
+        assert_eq!(overview.modules[1].module_type, "school_histroy");
+        assert!(overview.modules[1].icon_url.is_some());
+
+        let html = r#"
+        <html>
+          <head><title>校训</title><script>alert(1)</script></head>
+          <body>
+            <article class="weui-article">
+              <section>
+                <p><img src="data:image/png;base64,AAA"/></p>
+                <p><strong>读书勿忘救国 救国勿忘读书</strong></p>
+                <p>读书勿忘救国 救国勿忘读书</p>
+                <p>榆林学院从绥德师范走来。</p>
+              </section>
+            </article>
+            <script>window.evil=true;</script>
+          </body>
+        </html>"#;
+        let detail = parse_school_intro_module_html("school_motto", html).unwrap();
+        assert_eq!(detail.title, "校训");
+        assert_eq!(
+            detail.paragraphs,
+            vec!["读书勿忘救国 救国勿忘读书", "榆林学院从绥德师范走来。"]
+        );
+        assert!(parse_school_intro_module_html("../etc/passwd", html).is_err());
     }
 
     #[tokio::test]

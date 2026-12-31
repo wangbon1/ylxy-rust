@@ -7,7 +7,8 @@ use crate::error::{CoreError, CoreResult};
 use crate::models::{
     CampusContactItem, CampusDirectoryResult, FreeClassroomItem, FreeClassroomQuery,
     FreeClassroomResult, LibraryBookItem, LibraryHotBook, LibraryHotKeyword, LibraryOverview,
-    LibrarySearchResult, YwtbOverview, YwtbServiceItem,
+    LibrarySearchResult, SchoolIntroDetail, SchoolIntroModule, SchoolIntroOverview, YwtbOverview,
+    YwtbServiceItem,
 };
 
 pub const LIBSP_BASE_URL: &str = "https://findyulinu.libsp.cn";
@@ -23,6 +24,15 @@ pub const CAMPUS_DIRECTORY_SNAPSHOT_SOURCE_LABEL: &str = "dzbgs_builtin_snapshot
 
 pub const YWTB_BASE_URL: &str = "http://ywtb.yulinu.edu.cn:5206";
 pub const YWTB_SOURCE_LABEL: &str = "ywtb_public";
+
+pub const SCHOOL_INTRO_BASE_URL: &str = "http://m.yulinu.edu.cn:8080";
+pub const SCHOOL_INTRO_SOURCE_LABEL: &str = "ydxy_school_intro_public";
+const ALLOWED_SCHOOL_INTRO_TYPES: &[&str] = &[
+    "school_intro",
+    "school_song",
+    "school_motto",
+    "school_histroy",
+];
 
 const MAX_HOT_LOANS: usize = 30;
 const MAX_SEARCH_KEYWORD_CHARS: usize = 120;
@@ -811,7 +821,8 @@ pub fn compute_zfsoft_section_mask(sections: &[u8]) -> CoreResult<u64> {
 }
 
 /// Parse ZFSoft V9 `cdjy/cdjy_cxKxcdlb.html?doType=query` JSON response.
-/// Accepts either numeric or string values for `totalCount` and `zws`.
+/// Live responses report the total in `totalResult`; falls back to `totalCount` then `items.len()`.
+/// Accepts either numeric or string values for `totalResult`/`totalCount` and `zws`.
 pub fn parse_jwxt_free_classrooms_json(val: &Value) -> CoreResult<(usize, Vec<FreeClassroomItem>)> {
     let items_arr = val
         .get("items")
@@ -821,7 +832,8 @@ pub fn parse_jwxt_free_classrooms_json(val: &Value) -> CoreResult<(usize, Vec<Fr
             detail: "缺少 items 数组".into(),
         })?;
     let total = val
-        .get("totalCount")
+        .get("totalResult")
+        .or_else(|| val.get("totalCount"))
         .map(|v| val_to_u64(Some(v)) as usize)
         .unwrap_or(items_arr.len());
 
@@ -1098,4 +1110,238 @@ pub fn mock_free_classrooms(query: &FreeClassroomQuery) -> FreeClassroomResult {
         items,
         source: "mock".into(),
     }
+}
+
+fn validate_school_intro_type(module_type: &str) -> CoreResult<&'static str> {
+    let norm = module_type.trim();
+    ALLOWED_SCHOOL_INTRO_TYPES
+        .iter()
+        .copied()
+        .find(|allowed| *allowed == norm)
+        .ok_or_else(|| CoreError::InvalidInput(format!("不支持的学校简介模块: {norm}")))
+}
+
+fn extract_query_param(raw_url: &str, key: &str) -> Option<String> {
+    let (_, query) = raw_url.split_once('?')?;
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key && !v.trim().is_empty() {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn safe_school_intro_image_url(raw: Option<&Value>) -> Option<String> {
+    let id = val_to_string(raw);
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return None;
+    }
+    Some(format!("{SCHOOL_INTRO_BASE_URL}/mobileapi_ydxy/open/image/{id}"))
+}
+
+/// Parse `GET /mobileapi_ydxy/open/schoolIntro/index` JSON response.
+pub fn parse_school_intro_index(val: &Value) -> CoreResult<SchoolIntroOverview> {
+    if val_to_string(val.get("code")) != "0" {
+        let msg = val_to_string(val.get("msg"));
+        return Err(CoreError::ParseChanged {
+            module: "school_intro".into(),
+            detail: if msg.is_empty() {
+                "schoolIntro 接口返回异常状态码".into()
+            } else {
+                msg
+            },
+        });
+    }
+    let data = val.get("data").ok_or_else(|| CoreError::ParseChanged {
+        module: "school_intro".into(),
+        detail: "缺少 data 对象".into(),
+    })?;
+    let banner_url = safe_school_intro_image_url(data.get("banner"));
+    let module_arr = data
+        .get("module")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CoreError::ParseChanged {
+            module: "school_intro".into(),
+            detail: "缺少 data.module 数组".into(),
+        })?;
+
+    let modules = module_arr
+        .iter()
+        .filter_map(|item| {
+            let name = val_to_string(item.get("NAME"));
+            let raw_url = val_to_string(item.get("URL"));
+            let raw_type = extract_query_param(&raw_url, "type")?;
+            let allowed_type = validate_school_intro_type(&raw_type).ok()?;
+            if name.is_empty() {
+                return None;
+            }
+            Some(SchoolIntroModule {
+                module_type: allowed_type.to_string(),
+                name,
+                icon_url: safe_school_intro_image_url(item.get("ICON")),
+                detail_url: format!(
+                    "{SCHOOL_INTRO_BASE_URL}/mobileapi_ydxy/open/schoolIntro/module?type={allowed_type}"
+                ),
+            })
+        })
+        .collect();
+
+    Ok(SchoolIntroOverview {
+        banner_url,
+        modules,
+        source: SCHOOL_INTRO_SOURCE_LABEL.to_string(),
+    })
+}
+
+/// Extract safe plain-text paragraphs from a public `schoolIntro/module` HTML document.
+/// Strips scripts/styles/images so the UI never injects untrusted HTML via `v-html`.
+pub fn parse_school_intro_module_html(module_type: &str, html: &str) -> CoreResult<SchoolIntroDetail> {
+    let allowed_type = validate_school_intro_type(module_type)?;
+    let doc = Html::parse_document(html);
+    let title_sel = Selector::parse("title").expect("valid title selector");
+    let p_sel = Selector::parse("article p, .weui-article p, section p")
+        .expect("valid paragraph selector");
+    let title = doc
+        .select(&title_sel)
+        .next()
+        .map(|el| el.text().collect::<String>().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| match allowed_type {
+            "school_intro" => "校旗".to_string(),
+            "school_song" => "学校精神".to_string(),
+            "school_motto" => "校训".to_string(),
+            _ => "学校简介".to_string(),
+        });
+
+    let mut paragraphs = Vec::new();
+    let mut seen = HashSet::new();
+    for el in doc.select(&p_sel) {
+        let text = el
+            .text()
+            .collect::<Vec<_>>()
+            .join("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if text.is_empty() || !seen.insert(text.clone()) {
+            continue;
+        }
+        paragraphs.push(text);
+    }
+
+    Ok(SchoolIntroDetail {
+        module_type: allowed_type.to_string(),
+        title,
+        paragraphs,
+        detail_url: format!(
+            "{SCHOOL_INTRO_BASE_URL}/mobileapi_ydxy/open/schoolIntro/module?type={allowed_type}"
+        ),
+        source: SCHOOL_INTRO_SOURCE_LABEL.to_string(),
+    })
+}
+
+/// Fetch live public school-intro module index (cookie-free, no redirects).
+pub async fn fetch_school_intro_live() -> CoreResult<SchoolIntroOverview> {
+    let client = build_public_http_client()?;
+    let url = format!("{SCHOOL_INTRO_BASE_URL}/mobileapi_ydxy/open/schoolIntro/index");
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/json")
+        .send()
+        .await?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(CoreError::Network(format!(
+            "学校简介接口返回 HTTP {status}"
+        )));
+    }
+    let val = resp.json::<Value>().await?;
+    parse_school_intro_index(&val)
+}
+
+/// Fetch and safely parse one whitelisted public school-intro module page into plain text.
+pub async fn fetch_school_intro_module_live(module_type: &str) -> CoreResult<SchoolIntroDetail> {
+    let allowed_type = validate_school_intro_type(module_type)?;
+    let client = build_public_http_client()?;
+    let url = format!(
+        "{SCHOOL_INTRO_BASE_URL}/mobileapi_ydxy/open/schoolIntro/module?type={allowed_type}"
+    );
+    let resp = client
+        .get(&url)
+        .header("Accept", "text/html,application/xhtml+xml")
+        .send()
+        .await?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(CoreError::Network(format!(
+            "学校简介模块返回 HTTP {status}"
+        )));
+    }
+    let html = resp.text().await?;
+    parse_school_intro_module_html(allowed_type, &html)
+}
+
+pub fn mock_school_intro() -> SchoolIntroOverview {
+    SchoolIntroOverview {
+        banner_url: None,
+        modules: vec![
+            SchoolIntroModule {
+                module_type: "school_motto".into(),
+                name: "校训".into(),
+                icon_url: None,
+                detail_url: format!(
+                    "{SCHOOL_INTRO_BASE_URL}/mobileapi_ydxy/open/schoolIntro/module?type=school_motto"
+                ),
+            },
+            SchoolIntroModule {
+                module_type: "school_histroy".into(),
+                name: "学校简介".into(),
+                icon_url: None,
+                detail_url: format!(
+                    "{SCHOOL_INTRO_BASE_URL}/mobileapi_ydxy/open/schoolIntro/module?type=school_histroy"
+                ),
+            },
+        ],
+        source: "mock".into(),
+    }
+}
+
+pub fn mock_school_intro_module(module_type: &str) -> CoreResult<SchoolIntroDetail> {
+    let allowed_type = validate_school_intro_type(module_type)?;
+    let (title, paragraphs) = match allowed_type {
+        "school_motto" => (
+            "校训",
+            vec![
+                "读书勿忘救国 救国勿忘读书".to_string(),
+                "离线演示模式：切换为实网模式可获取校方公开简介内容。".to_string(),
+            ],
+        ),
+        "school_intro" => (
+            "校旗",
+            vec!["离线演示模式：校旗公开页可通过系统浏览器查看图文。".to_string()],
+        ),
+        "school_song" => (
+            "学校精神",
+            vec!["离线演示模式：切换为实网模式可获取学校精神公开内容。".to_string()],
+        ),
+        _ => (
+            "学校简介",
+            vec!["离线演示模式：切换为实网模式可获取学校简介公开内容。".to_string()],
+        ),
+    };
+    Ok(SchoolIntroDetail {
+        module_type: allowed_type.to_string(),
+        title: title.to_string(),
+        paragraphs,
+        detail_url: format!(
+            "{SCHOOL_INTRO_BASE_URL}/mobileapi_ydxy/open/schoolIntro/module?type={allowed_type}"
+        ),
+        source: "mock".into(),
+    })
 }

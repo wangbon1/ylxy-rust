@@ -212,6 +212,7 @@ export interface LibrarySearchResult {
 export interface FreeClassroomQuery {
   xnm?: string
   xqm?: string
+  campusId?: string
   week: number
   dayOfWeek: number
   sections: number[]
@@ -268,6 +269,27 @@ export interface YwtbOverview {
   hotServices: YwtbServiceItem[]
   totalHandled: number
   todayApply: number
+  source: string
+}
+
+export interface SchoolIntroModule {
+  moduleType: string
+  name: string
+  iconUrl: string | null
+  detailUrl: string
+}
+
+export interface SchoolIntroOverview {
+  bannerUrl: string | null
+  modules: SchoolIntroModule[]
+  source: string
+}
+
+export interface SchoolIntroDetail {
+  moduleType: string
+  title: string
+  paragraphs: string[]
+  detailUrl: string
   source: string
 }
 

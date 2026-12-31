@@ -416,6 +416,8 @@ pub struct LibrarySearchResult {
 pub struct FreeClassroomQuery {
     pub xnm: Option<String>,
     pub xqm: Option<String>,
+    #[serde(default)]
+    pub campus_id: Option<String>,
     pub week: u8,
     pub day_of_week: u8,
     pub sections: Vec<u8>,
@@ -490,6 +492,36 @@ pub struct YwtbOverview {
     pub hot_services: Vec<YwtbServiceItem>,
     pub total_handled: u64,
     pub today_apply: u64,
+    pub source: String,
+}
+
+/// Public school-introduction module entry from `mobileapi_ydxy/open/schoolIntro/index`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchoolIntroModule {
+    pub module_type: String,
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub detail_url: String,
+}
+
+/// Public overview payload for school introduction.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchoolIntroOverview {
+    pub banner_url: Option<String>,
+    pub modules: Vec<SchoolIntroModule>,
+    pub source: String,
+}
+
+/// Safe plain-text detail parsed from a school introduction module HTML page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchoolIntroDetail {
+    pub module_type: String,
+    pub title: String,
+    pub paragraphs: Vec<String>,
+    pub detail_url: String,
     pub source: String,
 }
 

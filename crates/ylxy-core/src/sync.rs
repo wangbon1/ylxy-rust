@@ -15,17 +15,19 @@ use crate::models::{
     default_section_times, AuthStatus, BootstrapState, CampusContactItem, CampusDirectoryResult,
     CasChallenge, EndpointConfig, Exam, FreeClassroomQuery, FreeClassroomResult, GpaScale,
     GpaSummary, LibraryOverview, LibrarySearchResult, LightApp, ModuleSyncStatus, NotificationItem,
-    ProviderMode, Score, SyncReport, TimetableData, TodoItem, WebCookieItem, YwtbOverview,
+    ProviderMode, SchoolIntroDetail, SchoolIntroOverview, Score, SyncReport, TimetableData,
+    TodoItem, WebCookieItem, YwtbOverview,
 };
 use crate::providers::mock::{MockProvider, MOCK_DISPLAY_NAME, MOCK_STUDENT_ID};
 use crate::providers::ylu_web::{map_term_id_to_xnm_xqm, YluWebProvider};
 use crate::providers::{CampusProvider, ModuleFetch};
 use crate::public_services::{
     builtin_campus_directory_snapshot, compute_zfsoft_section_mask, compute_zfsoft_week_mask,
-    fetch_campus_directory_live, fetch_library_overview_live, fetch_ywtb_catalog_live,
-    mock_campus_directory, mock_free_classrooms, mock_library_overview, mock_library_search,
-    mock_ywtb_catalog, parse_jwxt_free_classrooms_json, search_library_catalog_live,
-    CAMPUS_DIRECTORY_CACHED_SOURCE_LABEL, CAMPUS_DIRECTORY_URL,
+    fetch_campus_directory_live, fetch_library_overview_live, fetch_school_intro_live,
+    fetch_school_intro_module_live, fetch_ywtb_catalog_live, mock_campus_directory,
+    mock_free_classrooms, mock_library_overview, mock_library_search, mock_school_intro,
+    mock_school_intro_module, mock_ywtb_catalog, parse_jwxt_free_classrooms_json,
+    search_library_catalog_live, CAMPUS_DIRECTORY_CACHED_SOURCE_LABEL, CAMPUS_DIRECTORY_URL,
 };
 use crate::schedule::{current_week_for_term, export_exams_to_ics};
 
@@ -67,7 +69,7 @@ const BUILTIN_SERVICES: &[BuiltinServiceSpec] = &[
     BuiltinServiceSpec {
         id: "builtin:yjsgl",
         title: "研究生系统",
-        url: "http://yjsgl.yulinu.edu.cn/",
+        url: "http://yjsgl.yulinu.edu.cn/api/casLogin/yulin",
         force_external: false,
     },
     BuiltinServiceSpec {
@@ -117,6 +119,12 @@ const BUILTIN_SERVICES: &[BuiltinServiceSpec] = &[
         title: "一网通办",
         url: "http://ywtb.yulinu.edu.cn:5206/#/index",
         force_external: false,
+    },
+    BuiltinServiceSpec {
+        id: "builtin:campus-map",
+        title: "校园地图",
+        url: "https://m.amap.com/detail/index/poiid=B03900000C",
+        force_external: true,
     },
 ];
 
@@ -959,6 +967,23 @@ impl AppService {
         }
     }
 
+    pub async fn fetch_school_intro(&self) -> CoreResult<SchoolIntroOverview> {
+        match self.current_provider_mode().await? {
+            ProviderMode::Mock => Ok(mock_school_intro()),
+            ProviderMode::YluWeb => fetch_school_intro_live().await,
+        }
+    }
+
+    pub async fn fetch_school_intro_module(
+        &self,
+        module_type: &str,
+    ) -> CoreResult<SchoolIntroDetail> {
+        match self.current_provider_mode().await? {
+            ProviderMode::Mock => mock_school_intro_module(module_type),
+            ProviderMode::YluWeb => fetch_school_intro_module_live(module_type).await,
+        }
+    }
+
     /// Query ZFSoft V9 free classrooms (`cdjy_cxKxcdlb.html`).
     /// Validates `week`, `day_of_week`, `sections`, and `gnmkdm` strictly.
     pub async fn query_free_classrooms(
@@ -1030,6 +1055,19 @@ impl AppService {
             .map_err(|e| CoreError::Storage(e.to_string()))??
         };
 
+        let campus_id = query
+            .campus_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("1")
+            .to_string();
+        if campus_id.len() > 40 || !campus_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(CoreError::InvalidInput(
+                "xqh_id 校区代码必须为 ASCII 字母数字".into(),
+            ));
+        }
+
         let building_filter = query
             .building
             .as_deref()
@@ -1038,21 +1076,37 @@ impl AppService {
             .map(str::to_string);
         let lh_param = building_filter
             .as_deref()
-            .filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            .filter(|s| {
+                s.chars().count() <= 20
+                    && s.chars()
+                        .all(|c| !c.is_control() && !c.is_whitespace() && !"&=;?#/".contains(c))
+            })
             .unwrap_or("");
 
         let path = format!("/jwglxt/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm={gnmkdm}");
         let form = [
             ("fwzt", "cx".to_string()),
+            ("xqh_id", campus_id),
             ("xnm", xnm.clone()),
             ("xqm", xqm.clone()),
+            ("cdlb_id", String::new()),
+            ("cdejlb_id", String::new()),
+            ("qszws", String::new()),
+            ("jszws", String::new()),
+            ("cdmc", String::new()),
+            ("cd_id", String::new()),
             ("lh", lh_param.to_string()),
             ("jyfs", "0".to_string()),
+            ("cdjylx", String::new()),
+            ("sfkjy", String::new()),
+            ("gnmkdm", gnmkdm),
             ("zcd", zcd_mask.to_string()),
             ("xqj", query.day_of_week.to_string()),
             ("jcd", jcd_mask.to_string()),
             ("queryModel.showCount", "50".to_string()),
             ("queryModel.currentPage", "1".to_string()),
+            ("queryModel.sortName", "cdbh".to_string()),
+            ("queryModel.sortOrder", "asc".to_string()),
         ];
 
         let raw = self

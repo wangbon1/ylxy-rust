@@ -22,6 +22,7 @@ const emit = defineEmits<{
   (e: 'openClassrooms'): void
   (e: 'openLibrary'): void
   (e: 'openYwtb'): void
+  (e: 'openSchoolIntro'): void
   (e: 'sync'): void
   (e: 'toast', msg: string, kind?: 'info' | 'error'): void
 }>()
@@ -31,6 +32,7 @@ const shortcuts = [
   { label: '空闲教室', tab: 'classrooms', icon: 'door' },
   { label: '图书馆排行/检索', tab: 'library', icon: 'library' },
   { label: '一网通办目录', tab: 'ywtb', icon: 'globe' },
+  { label: '学校简介', tab: 'schoolIntro', icon: 'book' },
   { label: '我的课表', tab: 'timetable', icon: 'timetable' },
   { label: '我的考试与成绩', tab: 'academic', icon: 'academic' },
   { label: '通知与待办', tab: 'portal', icon: 'portal' },
@@ -44,6 +46,7 @@ function onShortcutClick(tab: ShortcutTab) {
   else if (tab === 'classrooms') emit('openClassrooms')
   else if (tab === 'library') emit('openLibrary')
   else if (tab === 'ywtb') emit('openYwtb')
+  else if (tab === 'schoolIntro') emit('openSchoolIntro')
   else if (tab === 'todos') emit('openTodos')
   else emit('navigate', tab)
 }

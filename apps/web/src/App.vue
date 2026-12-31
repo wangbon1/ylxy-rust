@@ -14,6 +14,7 @@ import TodayScheduleModal from './components/TodayScheduleModal.vue'
 import LibraryPanelModal from './components/LibraryPanelModal.vue'
 import FreeClassroomModal from './components/FreeClassroomModal.vue'
 import YwtbCatalogModal from './components/YwtbCatalogModal.vue'
+import SchoolIntroModal from './components/SchoolIntroModal.vue'
 import MikuIcons from './components/MikuIcons.vue'
 import MikuDecor from './components/MikuDecor.vue'
 import mikuBgLight from './assets/miku-bg-light.webp'
@@ -37,6 +38,7 @@ const showTodaySchedule = ref(false)
 const showLibraryPanel = ref(false)
 const showFreeClassrooms = ref(false)
 const showYwtbCatalog = ref(false)
+const showSchoolIntro = ref(false)
 const activeTitle = computed(
   () => tabs.find((t) => t.key === activeTab.value)?.title ?? '智慧榆苑轻享',
 )
@@ -500,6 +502,7 @@ onMounted(() => {
             @open-classrooms="showFreeClassrooms = true"
             @open-library="showLibraryPanel = true"
             @open-ywtb="showYwtbCatalog = true"
+            @open-school-intro="showSchoolIntro = true"
             @update-apps="(apps) => (state!.lightApps = apps)"
             @open-app="handleOpenApp"
             @sync="handleSync(false)"
@@ -544,6 +547,10 @@ onMounted(() => {
             :open="showYwtbCatalog"
             @close="showYwtbCatalog = false"
             @open-app="handleOpenApp"
+          />
+          <SchoolIntroModal
+            :open="showSchoolIntro"
+            @close="showSchoolIntro = false"
           />
         </template>
       </main>

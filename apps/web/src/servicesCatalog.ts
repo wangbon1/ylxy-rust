@@ -54,7 +54,7 @@ export const VERIFIED_BUILTIN_SERVICES: readonly BuiltinServiceItem[] = [
   {
     id: 'builtin:yjsgl',
     title: '研究生系统',
-    description: '研究生院应用平台 · 校内免登入口',
+    description: '研究生院应用平台 · CAS 免登入口',
     category: '教学教务',
     lane: 'in_app',
     iconKey: 'book',
@@ -115,6 +115,14 @@ export const VERIFIED_BUILTIN_SERVICES: readonly BuiltinServiceItem[] = [
     lane: 'external',
     iconKey: 'globe',
   },
+  {
+    id: 'builtin:campus-map',
+    title: '校园地图',
+    description: '系统浏览器 · 高德地图榆林大学校园位置（公开免登）',
+    category: '校园生活',
+    lane: 'external',
+    iconKey: 'globe',
+  },
 ]
 
 const BUILTIN_SERVICE_TITLE_ALIASES: Readonly<Record<string, string>> = {
@@ -122,11 +130,10 @@ const BUILTIN_SERVICE_TITLE_ALIASES: Readonly<Record<string, string>> = {
 }
 
 export const PENDING_CAMPUS_SERVICES: readonly PendingServiceItem[] = [
-  { title: '借阅报告', status: '仅登录后可用' },
+  { title: '借阅报告', status: '无独立页 · 个人中心含借阅图表' },
   { title: '校园接诉即办', status: '校内App专用' },
   { title: '问卷调查', status: '待核实入口' },
   { title: '同学寄语', status: '待核实入口' },
-  { title: '校园地图', status: '证书异常待核实' },
 ]
 
 export function findBuiltinServiceTitle(id: string): string | undefined {

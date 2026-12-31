@@ -9,7 +9,8 @@ use ylxy_core::{
     ApiError, AppService, AuthStatus, BootstrapState, CampusDirectoryResult, CasChallenge,
     Database, EndpointConfig, Exam, FreeClassroomQuery, FreeClassroomResult, GpaScale, GpaSummary,
     LaunchTarget, LibraryOverview, LibrarySearchResult, LightApp, NotificationItem, ProviderMode,
-    Score, SyncReport, TimetableData, TodoItem, WebCookieItem, YwtbOverview,
+    SchoolIntroDetail, SchoolIntroOverview, Score, SyncReport, TimetableData, TodoItem,
+    WebCookieItem, YwtbOverview,
 };
 
 #[cfg(target_os = "android")]
@@ -502,6 +503,27 @@ async fn fetch_ywtb_catalog(state: State<'_, AppState>) -> Result<YwtbOverview, 
         .map_err(ApiError::from)
 }
 
+#[tauri::command]
+async fn fetch_school_intro(state: State<'_, AppState>) -> Result<SchoolIntroOverview, ApiError> {
+    state
+        .service
+        .fetch_school_intro()
+        .await
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+async fn fetch_school_intro_module(
+    state: State<'_, AppState>,
+    module_type: String,
+) -> Result<SchoolIntroDetail, ApiError> {
+    state
+        .service
+        .fetch_school_intro_module(&module_type)
+        .await
+        .map_err(ApiError::from)
+}
+
 fn resolve_data_dir(app: &tauri::App) -> PathBuf {
     #[cfg(target_os = "android")]
     {
@@ -600,6 +622,8 @@ pub fn run() {
             query_free_classrooms,
             fetch_campus_directory,
             fetch_ywtb_catalog,
+            fetch_school_intro,
+            fetch_school_intro_module,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
