@@ -59,6 +59,8 @@ const pasteOpen = ref(false)
 const pasted = ref('')
 const pasteMessage = ref('')
 const cloneTarget = ref<PlanId>('B')
+const clonePending = ref(false)
+watch([() => planner.value.activePlan, cloneTarget], () => { clonePending.value = false })
 function blankSlot(): PlannerSlot {
   return { dayOfWeek: 1, startSection: 1, sectionSpan: 2, weeksExpr: '1-16', weeksBitmap: parseWeeksExpr('1-16') }
 }
@@ -103,13 +105,16 @@ function recognizePaste() {
 }
 function copyPlan() {
   if (cloneTarget.value === planner.value.activePlan) return
-  if (planner.value.plans[cloneTarget.value].courses.length &&
-    !window.confirm('目标方案已有课程，复制将覆盖目标方案。继续？')) return
+  if (!clonePending.value) {
+    clonePending.value = true
+    return
+  }
+  clonePending.value = false
   planner.value = clonePlan(planner.value, planner.value.activePlan, cloneTarget.value)
   planner.value.activePlan = cloneTarget.value
 }
 function editCandidate(course: PlannerCourse) {
-  candidateDraft.value = structuredClone(JSON.parse(JSON.stringify(course)) as PlannerCourse)
+  candidateDraft.value = JSON.parse(JSON.stringify(course)) as PlannerCourse
   candidateError.value = ''
   formOpen.value = true
   pasteMessage.value = ''
@@ -395,11 +400,11 @@ const activeCourses = computed(() =>
 )
 
 const nearestActiveWeek = computed<number | null>(() => {
-  if (activeCourses.value.length > 0 || props.timetable.courses.length === 0) return null
+  if (activeCourses.value.length > 0 || gridCourses.value.length === 0) return null
   let best: number | null = null
   let bestDist = Number.POSITIVE_INFINITY
   for (let w = 1; w <= totalWeeks.value; w++) {
-    if (props.timetable.courses.some((c) => isCourseActiveInWeek(c.weeksBitmap, w))) {
+    if (gridCourses.value.some((c) => isCourseActiveInWeek(c.weeksBitmap, w))) {
       const dist = Math.abs(w - selectedWeek.value)
       if (dist < bestDist) {
         bestDist = dist
@@ -685,7 +690,11 @@ function isTodayLane(day: number): boolean {
             <select v-model="cloneTarget" aria-label="复制目标方案" class="glass-input rounded-xl p-2 min-w-0">
               <option v-for="id in planIds.filter(id => id !== planner.activePlan)" :key="id" :value="id">方案 {{ id }}</option>
             </select>
-            <button type="button" class="chip" :disabled="cloneTarget === planner.activePlan" @click="copyPlan">复制到备选方案</button>
+            <button v-if="!clonePending" type="button" class="chip" :disabled="cloneTarget === planner.activePlan" @click="copyPlan">复制到备选方案</button>
+            <template v-else>
+              <button type="button" class="chip text-[#B5165B]" @click="copyPlan">确认覆盖方案 {{ cloneTarget }}</button>
+              <button type="button" class="chip" @click="clonePending = false">取消</button>
+            </template>
           </div>
           <div class="flex flex-wrap gap-3 text-sm">
             <label class="flex items-center gap-2"><input v-model="activePlan.showOnTimetable" type="checkbox" />课表预览</label>
@@ -710,7 +719,7 @@ function isTodayLane(day: number): boolean {
           </div>
         </div>
         <ul v-if="planAnalysis.conflicts.length" class="space-y-1 text-sm min-w-0">
-          <li v-for="(c, i) in planAnalysis.conflicts" :key="i" class="rounded-xl bg-[#E12885]/12 p-2 break-words">{{ c.firstName }} 与 {{ c.secondName }} · 周{{ dayLabels[c.dayOfWeek - 1] }} 第 {{ c.startSection }}–{{ c.endSection }} 节 · 第 {{ c.overlappingWeeks.join('、') }} 周</li>
+          <li v-for="(c, i) in planAnalysis.conflicts" :key="i" class="rounded-xl bg-[#E12885]/12 p-2 break-words">{{ c.firstName }}（候选课）与 {{ c.secondName }}（{{ c.type === 'candidate-timetable' ? '当前课表' : '候选课' }}）· 周{{ dayLabels[c.dayOfWeek - 1] }} 第 {{ c.startSection }}–{{ c.endSection }} 节 · 第 {{ c.overlappingWeeks.join('、') }} 周</li>
         </ul>
         <form v-if="pasteOpen" class="space-y-2 min-w-0" @submit.prevent="recognizePaste">
           <label class="text-sm">粘贴教务课程文本<textarea v-model="pasted" required class="glass-input rounded-xl p-2 w-full min-w-0" rows="4" /></label>
@@ -794,7 +803,8 @@ function isTodayLane(day: number): boolean {
           {{ conflictCount }} 门时间冲突
         </span>
         <span v-else class="text-[12px] text-[#3B5B64] dark:text-[#9CC7CC] tabular-nums whitespace-nowrap px-1">
-          本周 {{ activeCourses.filter(c => !c.id.startsWith('planner:')).length }} 门真实课 · {{ activeCourses.filter(c => c.id.startsWith('planner:')).length }} 段拟选
+          <template v-if="activeCourses.some(c => c.id.startsWith('planner:'))">本周 {{ activeCourses.filter(c => !c.id.startsWith('planner:')).length }} 门真实课 · {{ activeCourses.filter(c => c.id.startsWith('planner:')).length }} 段拟选</template>
+          <template v-else>本周 {{ activeCourses.length }} 门课</template>
         </span>
       </div>
     </div>

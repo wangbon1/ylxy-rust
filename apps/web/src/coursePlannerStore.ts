@@ -130,7 +130,11 @@ export function clonePlan(state: PlannerState, fromId: PlanId, toId: PlanId): Pl
   if (fromId === toId) return state
   const copy = JSON.parse(JSON.stringify(state)) as PlannerState
   copy.plans[toId] = JSON.parse(JSON.stringify(state.plans[fromId])) as PlannerPlan
-  copy.plans[toId].courses.forEach(c => { c.id = globalThis.crypto.randomUUID() })
+  copy.plans[toId].courses.forEach(c => {
+    c.id = typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
+  })
   return copy
 }
 export function summarizePlans(state: PlannerState, baseCourses: Course[]) {

@@ -79,3 +79,19 @@ test('粘贴识别多段与不完整文本', () => {
   assert.equal(parsePastedCourseText('周三 5-6节 2-16(双)').draft.slots.length,1)
   assert.ok(parsePastedCourseText('课程名称：物理').warning)
 })
+
+test('无 randomUUID 时克隆仍生成独立 ID', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+  try {
+    Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true })
+    const state = emptyPlanner()
+    state.plans.A.courses.push(course('甲', '1-4'), course('乙', '1-4'))
+    const cloned = clonePlan(state, 'A', 'B')
+    const ids = cloned.plans.B.courses.map(c => c.id)
+    assert.equal(new Set(ids).size, 2)
+    assert.ok(ids.every(id => !state.plans.A.courses.some(c => c.id === id)))
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'crypto', descriptor)
+    else Reflect.deleteProperty(globalThis, 'crypto')
+  }
+})
