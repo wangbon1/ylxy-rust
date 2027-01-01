@@ -187,7 +187,7 @@ function remove(id: string) {
 </script>
 
 <template>
-  <section class="space-y-4 max-w-3xl">
+  <section class="ui-page space-y-4 max-w-3xl">
     <div class="glass-panel rounded-3xl p-4 sm:p-5 space-y-3">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>

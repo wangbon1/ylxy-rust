@@ -19,6 +19,7 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.content.FileProvider
@@ -72,6 +73,21 @@ class MainActivity : TauriActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         captureOpenTabIntent(intent)
+        val backCallback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val webView = mainWebView
+                fun delegateBack() {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+                if (webView == null) { delegateBack(); return }
+                webView.evaluateJavascript("Boolean(window.__ylxyHandleBack && window.__ylxyHandleBack())") { handled ->
+                    if (handled != "true") delegateBack()
+                }
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, backCallback)
 
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
             val sys = insets.getInsets(

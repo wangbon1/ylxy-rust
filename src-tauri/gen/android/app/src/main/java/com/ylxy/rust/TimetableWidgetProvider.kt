@@ -144,6 +144,7 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         views.setTextColor(R.id.widget_courses_empty, palette.mutedText)
         views.setTextColor(R.id.widget_course_more, palette.mutedText)
         views.setTextColor(R.id.widget_exams_label, palette.badgeText)
+        views.setTextColor(R.id.widget_exams_empty, palette.mutedText)
         views.setTextColor(R.id.widget_todos_label, palette.accentText)
         views.setTextColor(R.id.widget_todo_more, palette.mutedText)
 
@@ -317,28 +318,13 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         )
 
         hideAllSections(views)
-        val allEmpty = todayCourses.isEmpty() && upcomingExams.isEmpty() && pendingTodos.isEmpty()
-        if (allEmpty) {
-            val emptyMsg = when {
-                hasValidStart && !inTerm && rawWeek < 1 -> "学期尚未开始，暂无今日日程 ☕"
-                hasValidStart && !inTerm && rawWeek > totalWeeks -> "当前非教学周，暂无待办与近期考试 ☕"
-                else -> "今天没有课程、考试或待办，好好休息 ☕"
-            }
-            views.setTextViewText(R.id.widget_empty, emptyMsg)
-            views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
-            mgr.updateAppWidget(widgetId, views)
-            return
-        }
-
         views.setViewVisibility(R.id.widget_empty, View.GONE)
-
         // Section 1: Courses (smart prioritization when overflowing slot budget)
-        val hasLowerSections = upcomingExams.isNotEmpty() || pendingTodos.isNotEmpty()
-        val courseBudget = if (hasLowerSections) 3 else 4
-        if (todayCourses.isNotEmpty() || !hasLowerSections) {
+        val courseBudget = 3
+        run {
             views.setViewVisibility(R.id.widget_courses_box, View.VISIBLE)
             if (todayCourses.isEmpty()) {
-                val msg = if (!inTerm && hasValidStart) "当前非教学周" else "今天没有课，好好休息 ☕"
+                val msg = if (!inTerm && hasValidStart) "当前非教学周" else "今天没有课"
                 views.setTextViewText(R.id.widget_courses_empty, msg)
                 views.setViewVisibility(R.id.widget_courses_empty, View.VISIBLE)
             } else {
@@ -374,10 +360,10 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         }
 
         // Section 2: Upcoming Exams (up to 2)
-        if (upcomingExams.isNotEmpty()) {
+        run {
             views.setViewVisibility(R.id.widget_exams_box, View.VISIBLE)
-            val showTopDivider = todayCourses.isNotEmpty()
-            views.setViewVisibility(R.id.widget_exams_divider, if (showTopDivider) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.widget_exams_divider, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_exams_empty, if (upcomingExams.isEmpty()) View.VISIBLE else View.GONE)
             val examSlots = listOf(
                 Triple(R.id.widget_exam_1, R.id.widget_exam_1_title, R.id.widget_exam_1_badge),
                 Triple(R.id.widget_exam_2, R.id.widget_exam_2_title, R.id.widget_exam_2_badge)
@@ -395,7 +381,7 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         // Section 3: Pending Todos (up to 2 + overflow hint)
         if (pendingTodos.isNotEmpty()) {
             views.setViewVisibility(R.id.widget_todos_box, View.VISIBLE)
-            val showTopDivider = todayCourses.isNotEmpty() || upcomingExams.isNotEmpty()
+            val showTopDivider = true
             views.setViewVisibility(R.id.widget_todos_divider, if (showTopDivider) View.VISIBLE else View.GONE)
             val todoIds = listOf(R.id.widget_todo_1, R.id.widget_todo_2)
             pendingTodos.take(2).forEachIndexed { idx, todo ->

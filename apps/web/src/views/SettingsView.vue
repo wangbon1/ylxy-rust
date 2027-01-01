@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { themes, type ThemeId } from '../themes'
+import { dockTabs, tabKeys, tabLabels, setDockTab, type TabKey } from '../navigation'
 import type { AuthStatus, CasChallenge, EndpointConfig, ProviderMode, WidgetThemeId } from '../types'
 import { api, formatKeyBackend, formatRelativeTime, isAndroidBridgeAvailable } from '../api/client'
 import MikuIcons from '../components/MikuIcons.vue'
@@ -20,6 +21,7 @@ const emit = defineEmits<{
   (e: 'endpointsUpdated', cfg: EndpointConfig): void
   (e: 'toggleDark'): void
   (e: 'setTheme', theme: ThemeId): void
+  (e: 'followSystem'): void
   (e: 'reload'): void
   (e: 'toast', msg: string): void
   (e: 'error', msg: string): void
@@ -254,10 +256,21 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="space-y-4 max-w-2xl">
+  <div class="ui-page space-y-4 max-w-2xl">
+    <section class="glass-panel ui-section" aria-label="底栏设置">
+      <h2 class="section-title">底栏设置</h2>
+      <p class="text-sm opacity-75">选择三个快捷入口，更多入口始终保留。</p>
+      <label v-for="(key, index) in dockTabs" :key="index" class="ui-setting-row">
+        <span>入口 {{ index + 1 }}</span>
+        <select :value="key" @change="setDockTab(index, ($event.target as HTMLSelectElement).value as TabKey)">
+          <option v-for="option in tabKeys" :key="option" :value="option">{{ tabLabels[option] }}</option>
+        </select>
+      </label>
+    </section>
     <section class="glass-panel rounded-3xl p-5 space-y-3" aria-label="外观主题">
       <div>
         <h2 class="section-title">外观主题</h2>
+        <button type="button" class="ui-system-button" @click="emit('followSystem')">跟随系统</button>
         <p class="mt-1 text-xs text-[#3B5B64] dark:text-[#9CC7CC]">选择配色后立即应用，并在本机保存。</p>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">

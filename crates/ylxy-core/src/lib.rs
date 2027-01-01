@@ -964,6 +964,7 @@ mod tests {
             Redirect302ThenOk,
             HtmlLoginThenOk,
             Persistent401,
+            VerificationRejected,
         }
 
         async fn run_scenario(scenario: Scenario) -> (CoreResult<serde_json::Value>, usize, usize, usize) {
@@ -1005,7 +1006,7 @@ mod tests {
                                     body
                                 )
                             }
-                            Scenario::Persistent401 => {
+                            Scenario::Persistent401 | Scenario::VerificationRejected => {
                                 "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
                             }
                             _ => {
@@ -1022,6 +1023,10 @@ mod tests {
                         "HTTP/1.1 200 OK\r\nSet-Cookie: sid=fresh; Path=/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
                     } else if path.starts_with("/tryLoginUserInfo") {
                         verify_h.fetch_add(1, Ordering::SeqCst);
+                        if matches!(scenario, Scenario::VerificationRejected) {
+                            let _ = sock.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                            continue;
+                        }
                         let body = r#"{"meta":{"success":true},"data":{"userId":"u1","userName":"Tester","orgId":"org1"}}"#;
                         format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -1075,6 +1080,11 @@ mod tests {
         assert_eq!(api_c, 2);
         assert_eq!(auth_c, 1);
         assert_eq!(ver_c, 1);
+
+        // Failed verification must stop before replaying the API request.
+        let (res_d, api_d, auth_d, ver_d) = run_scenario(Scenario::VerificationRejected).await;
+        assert!(matches!(res_d, Err(CoreError::AuthExpired)));
+        assert_eq!((api_d, auth_d, ver_d), (1, 1, 1));
     }
 
     #[test]

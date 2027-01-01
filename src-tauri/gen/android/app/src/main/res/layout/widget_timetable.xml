@@ -239,6 +239,14 @@
                 android:textSize="10sp"
                 android:textStyle="bold" />
 
+            <TextView
+                android:id="@+id/widget_exams_empty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="暂无近期考试"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
             <LinearLayout
                 android:id="@+id/widget_exam_1"
                 android:layout_width="match_parent"

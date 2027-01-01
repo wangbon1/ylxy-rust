@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { dockTabs, type TabKey } from './navigation'
 import { isThemeId, themes, type ThemeId } from './themes'
 import { api, formatKeyBackend, isTauriRuntime } from './api/client'
 import { findBuiltinServiceTitle } from './servicesCatalog'
@@ -20,17 +21,19 @@ import MikuDecor from './components/MikuDecor.vue'
 import mikuBgLight from './assets/miku-bg-light.webp'
 import mikuBgDark from './assets/miku-bg-dark.webp'
 
-type TabKey = 'timetable' | 'academic' | 'portal' | 'apps' | 'contacts' | 'settings'
 
 const tabs: { key: TabKey; label: string; title: string }[] = [
   { key: 'timetable', label: '课表', title: '智慧榆苑轻享' },
-  { key: 'academic', label: '成绩', title: '成绩与考试' },
-  { key: 'portal', label: '通知', title: '通知与待办' },
+  { key: 'academic', label: '教务', title: '成绩与考试' },
+  { key: 'portal', label: '门户', title: '通知与待办' },
   { key: 'apps', label: '应用', title: '校园应用' },
   { key: 'contacts', label: '通讯录', title: '校园通讯录' },
   { key: 'settings', label: '设置', title: '设置' },
 ]
 
+const mobileTabs = computed(() => dockTabs.value.map(key => tabs.find(t => t.key === key)!))
+const showMore = ref(false)
+function navigateTab(key: TabKey) { activeTab.value = key; showMore.value = false; window.scrollTo(0, 0) }
 const appVersion = __APP_VERSION__
 const activeTab = ref<TabKey>('timetable')
 const portalMode = ref<'notices' | 'todos'>('notices')
@@ -111,28 +114,46 @@ const moduleLabels: Record<string, string> = {
   light_apps: '轻应用',
 }
 
-function setTheme(id: ThemeId) {
-  const selected = themes.find((item) => item.id === id)!
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)')
+function applyTheme(id: ThemeId) {
+  const selected = themes.find(item => item.id === id)!
   theme.value = id
   darkMode.value = selected.dark
   document.documentElement.classList.toggle('dark', selected.dark)
   document.documentElement.dataset.theme = id
-  localStorage.setItem('ylxy-theme', id)
-  localStorage.setItem('ylxy-dark', selected.dark ? '1' : '0')
-  if (!selected.dark) localStorage.setItem('ylxy-light-theme', id)
   api.syncAppThemeToWidget(id)
 }
-
+function setTheme(id: ThemeId) {
+  localStorage.setItem('ylxy-theme-mode', id)
+  if (id !== 'night') localStorage.setItem('ylxy-light-theme', id)
+  applyTheme(id)
+}
+function followSystem() {
+  localStorage.setItem('ylxy-theme-mode', 'system')
+  applyTheme(systemDark.matches ? 'night' : 'mint')
+}
+function systemChanged() {
+  if (localStorage.getItem('ylxy-theme-mode') === 'system') applyTheme(systemDark.matches ? 'night' : 'mint')
+}
 function toggleDark() {
   const previous = localStorage.getItem('ylxy-light-theme')
   setTheme(darkMode.value ? (isThemeId(previous) && previous !== 'night' ? previous : 'mint') : 'night')
 }
-
 function restoreTheme() {
-  const saved = localStorage.getItem('ylxy-theme')
-  setTheme(isThemeId(saved) ? saved : localStorage.getItem('ylxy-dark') === '1' ? 'night' : 'mint')
+  const mode = localStorage.getItem('ylxy-theme-mode')
+  if (isThemeId(mode)) applyTheme(mode)
+  else {
+    const legacy = localStorage.getItem('ylxy-theme')
+    if (isThemeId(legacy) && legacy !== 'night') localStorage.setItem('ylxy-light-theme', legacy)
+    followSystem()
+  }
 }
-
+function handleBack() {
+  if (showMore.value) { showMore.value = false; return true }
+  if (activeTab.value !== 'timetable') { navigateTab('timetable'); return true }
+  return false
+}
+const backBridge = window as Window & { __ylxyHandleBack?: () => boolean }
 async function loadBootstrap() {
   loading.value = true
   try {
@@ -237,9 +258,11 @@ async function handleOpenNotice(notificationId: string) {
 function refreshVisibleWidget() {
   if (!document.hidden) api.refreshWidget()
 }
-onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshVisibleWidget))
+onBeforeUnmount(() => { document.removeEventListener('visibilitychange', refreshVisibleWidget); systemDark.removeEventListener('change', systemChanged); delete backBridge.__ylxyHandleBack })
 onMounted(() => {
   document.addEventListener('visibilitychange', refreshVisibleWidget)
+  systemDark.addEventListener('change', systemChanged)
+  backBridge.__ylxyHandleBack = handleBack
   restoreTheme()
   window.__onYlxySafeInsets = applySafeInsets
   window.__onYlxyOpenTab = (tab: string) => {
@@ -540,6 +563,7 @@ onMounted(() => {
             @endpoints-updated="(c) => (state!.endpoints = c)"
             @toggle-dark="toggleDark"
             @set-theme="setTheme"
+            @follow-system="followSystem"
             @reload="loadBootstrap"
             @toast="showToast"
             @error="showError"
@@ -575,34 +599,30 @@ onMounted(() => {
       </main>
     </div>
 
-    <!-- Mobile Floating Capsule Bottom Dock -->
     <nav class="md:hidden mobile-dock-offset fixed inset-x-3 z-30" aria-label="底部导航">
-      <div class="glass-chrome rounded-[26px] px-1.5 py-1.5 grid grid-cols-6 gap-0.5">
-        <button
-          v-for="t in tabs"
-          :key="t.key"
-          type="button"
-          @click="activeTab = t.key"
-          :aria-current="activeTab === t.key ? 'page' : undefined"
-          class="relative h-12 rounded-[20px] flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors cursor-pointer"
-          :class="
-            activeTab === t.key
-              ? 'miku-nav-active font-semibold'
-              : 'border border-transparent font-medium text-[#3B5B64] dark:text-[#9CC7CC]'
-          "
-        >
-          <MikuIcons :name="t.key" class-name="w-5 h-5" />
-          <span class="leading-none">{{ t.label }}</span>
-          <span
-            v-if="t.key === 'portal' && unreadNotices > 0"
-            class="absolute top-1.5 left-1/2 ml-1.5 min-w-4 h-4 px-1 rounded-full bg-[#D61F7A] text-white text-[10px] font-bold leading-4 text-center tabular-nums"
-            :aria-label="`${unreadNotices} 条未读`"
-          >
-            {{ unreadNotices > 99 ? '99+' : unreadNotices }}
-          </span>
+      <div class="ui-dock glass-chrome">
+        <button v-for="t in mobileTabs" :key="t.key" type="button" @click="navigateTab(t.key)"
+          :aria-current="activeTab === t.key ? 'page' : undefined" class="ui-dock-item"
+          :class="{ 'miku-nav-active': activeTab === t.key }">
+          <MikuIcons :name="t.key" class-name="w-5 h-5" /><span>{{ t.label }}</span>
+        </button>
+        <button type="button" class="ui-dock-item" :class="{ 'miku-nav-active': showMore || !dockTabs.includes(activeTab) }"
+          :aria-expanded="showMore" @click="showMore = !showMore">
+          <span class="text-xl leading-none" aria-hidden="true">···</span><span>更多</span>
         </button>
       </div>
     </nav>
+    <div v-if="showMore" class="md:hidden fixed inset-0 z-40 bg-black/25" @click.self="showMore = false">
+      <section role="dialog" aria-label="更多页面" class="ui-more glass-panel">
+        <div class="flex items-center justify-between mb-3"><h2 class="section-title">更多</h2>
+          <button type="button" @click="showMore = false" aria-label="关闭">✕</button></div>
+        <div class="grid grid-cols-2 gap-2">
+          <button v-for="t in tabs" :key="t.key" type="button" class="ui-more-item" @click="navigateTab(t.key)">
+            <MikuIcons :name="t.key" class-name="w-5 h-5" />{{ t.label }}
+          </button>
+        </div>
+      </section>
+    </div>
 
     <!-- Frosted Toast -->
     <button

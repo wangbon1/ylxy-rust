@@ -171,39 +171,11 @@ defineProps<{
     <path d="M20.2 19.8v-4h-4" />
   </svg>
 
-  <!-- Brand Mark (stylized headphone arc + faceted note + magenta crystal star) -->
-  <svg
-    v-else-if="name === 'brand'"
-    :class="className"
-    viewBox="0 0 32 32"
-    fill="none"
-    aria-hidden="true"
-  >
-    <!-- Headphone outer arc -->
-    <path
-      d="M7.5 17.2C7.5 11.4 11.3 6.8 16 6.8s8.5 4.6 8.5 10.4"
-      stroke="currentColor"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-opacity="0.92"
-    />
-    <!-- Ear cushion ticks -->
-    <rect x="6" y="15.8" width="2.8" height="5.6" rx="1.4" fill="currentColor" fill-opacity="0.4" />
-    <rect x="23.2" y="15.8" width="2.8" height="5.6" rx="1.4" fill="currentColor" fill-opacity="0.4" />
-    <!-- Faceted beamed musical note -->
-    <path
-      d="M14.4 22.8V12.5l7.4-1.8v8.6"
-      stroke="currentColor"
-      stroke-width="2.1"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    />
-    <path d="M14.4 15.2l7.4-1.8" stroke="currentColor" stroke-width="1.2" stroke-opacity="0.45" stroke-linecap="round" />
-    <ellipse cx="12" cy="23" rx="2.7" ry="2.2" transform="rotate(-14 12 23)" fill="currentColor" />
-    <ellipse cx="19.5" cy="19.8" rx="2.5" ry="2.1" transform="rotate(-14 19.5 19.8)" fill="currentColor" />
-    <!-- Prismatic 4-point magenta crystal accent -->
-    <path d="M24.6 5.2 25.7 8.1 28.6 9.2 25.7 10.3 24.6 13.2 23.5 10.3 20.6 9.2 23.5 8.1Z" fill="#E12885" />
-    <circle cx="9.6" cy="9.4" r="1.1" fill="currentColor" fill-opacity="0.55" />
+  <svg v-else-if="name === 'brand'" :class="className" viewBox="0 0 32 32" aria-hidden="true">
+    <path d="M3 6 9 7 15 11 15 27 9 23 3 22Z" fill="#36B9AD"/>
+    <path d="M5 8 10 9 14 12 14 24 10 21 5 20Z" fill="#5BD5CB"/>
+    <path d="M29 6 23 7 17 11 17 27 23 23 29 22Z" fill="#E16C9C"/>
+    <path d="M27 8 22 9 18 12 18 24 22 21 27 20Z" fill="#F4A6C3"/>
   </svg>
 
   <!-- Equalizer / Vocaloid Wave Decorative Motif -->

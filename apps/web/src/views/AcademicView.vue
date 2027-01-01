@@ -258,7 +258,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="ui-page space-y-4">
     <!-- Sub Tabs -->
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="glass-panel inline-flex p-1 rounded-full">

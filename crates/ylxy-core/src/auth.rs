@@ -1675,3 +1675,18 @@ impl CasClient {
         Err(CoreError::AuthExpired)
     }
 }
+
+#[cfg(test)]
+mod ui_session_tests {
+    use super::is_auth_expired_response;
+    use reqwest::StatusCode;
+
+    #[test]
+    fn detects_expired_sessions_without_treating_normal_pages_as_login() {
+        assert!(is_auth_expired_response(StatusCode::UNAUTHORIZED, None, None, ""));
+        assert!(is_auth_expired_response(StatusCode::FOUND, Some("/cas/login"), None, ""));
+        assert!(is_auth_expired_response(StatusCode::OK, None, Some("text/html"), "<form id=\"fm1\">"));
+        assert!(is_auth_expired_response(StatusCode::OK, None, Some("application/json"), "{\"statusCode\":401}"));
+        assert!(!is_auth_expired_response(StatusCode::OK, None, Some("text/html"), "<p>schedule</p>"));
+    }
+}

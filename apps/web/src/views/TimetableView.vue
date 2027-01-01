@@ -589,7 +589,7 @@ function isTodayLane(day: number): boolean {
 </script>
 
 <template>
-  <div class="space-y-3.5 sm:space-y-4">
+  <div class="ui-page space-y-3.5 sm:space-y-4">
     <!-- Today stage hero: the one loud surface on this screen -->
     <section class="relative overflow-hidden rounded-[28px] miku-hero miku-prism-sheen px-5 pt-4 pb-4.5 text-white">
       <MikuDecor

@@ -139,7 +139,7 @@ async function toggleTodo(t: TodoItem, event: Event) {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="ui-page space-y-4">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="seg self-start">
         <button

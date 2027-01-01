@@ -1,7 +1,7 @@
 {
   "name": "ylxy-rust-workspace",
   "private": true,
-  "version": "0.2.4",
+  "version": "1.0.0",
   "scripts": {
     "dev:web": "pnpm --dir apps/web dev",
     "build:web": "pnpm --dir apps/web build",

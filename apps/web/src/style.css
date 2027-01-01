@@ -811,3 +811,21 @@
   box-shadow: inset 0 0 0 1px var(--miku-primary);
 }
 .theme-option:focus-visible { outline: 2px solid var(--miku-deep); outline-offset: 2px; }
+
+:root { --ui-space: 12px; --ui-radius: 20px; --ui-line: rgba(10,99,99,.19); --ui-surface: rgba(255,255,255,.88); }
+.dark { --ui-line: rgba(122,242,232,.22); --ui-surface: #142632; }
+.ui-dock { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding:6px; border-radius:26px; }
+.ui-dock-item { min-width:0; height:50px; border-radius:19px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; font-size:11px; color:var(--miku-muted); }
+.ui-more { position:absolute; bottom:calc(max(env(safe-area-inset-bottom,0px),var(--safe-bottom,0px)) + 82px); left:12px; right:12px; border-radius:var(--ui-radius); padding:16px; }
+.ui-more-item,.ui-setting-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px; border-bottom:1px solid var(--ui-line); }
+.ui-more-item { justify-content:flex-start; border:1px solid var(--ui-line); border-radius:14px; background:var(--ui-surface); }
+.ui-section { padding:16px; border-radius:var(--ui-radius); display:grid; gap:var(--ui-space); }
+.ui-setting-row select,.ui-system-button { padding:7px 12px; border:1px solid var(--ui-line); border-radius:12px; background:var(--ui-surface); color:var(--miku-ink); }
+@media(max-width:380px) { main { overflow-wrap:anywhere; } .ui-dock-item { font-size:10px; } }
+
+/* Consistent low-cost surfaces across application pages */
+.ui-page { min-width:0; }
+.ui-page .glass-panel { border-color:var(--ui-line); backdrop-filter:none; -webkit-backdrop-filter:none; background:var(--ui-surface); box-shadow:0 3px 12px rgba(10,45,50,.06); }
+.ui-page .glass-tile { border-color:var(--ui-line); border-radius:16px; background:var(--ui-surface); box-shadow:none; }
+.ui-page .section-title { letter-spacing:0; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior:auto !important; transition-duration:.01ms !important; animation-duration:.01ms !important; } }

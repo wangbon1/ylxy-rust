@@ -119,7 +119,7 @@ async function togglePin(app: LightApp) {
 </script>
 
 <template>
-  <div class="space-y-5">
+  <div class="ui-page space-y-5">
     <section class="space-y-3">
       <h3 class="section-title">应用内快捷入口</h3>
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
