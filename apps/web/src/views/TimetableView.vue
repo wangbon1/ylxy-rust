@@ -6,8 +6,7 @@ import {
   clonePlan, detectPlannerConflicts, emptyPlanner, parsePastedCourseText, parseWeeksExpr, planIds, readPlanner, summarizePlans,
   validPlannerCourse, writePlanner, type PlannerCourse, type PlannerState, type PlannerSlot, type PlanId,
 } from '../coursePlannerStore'
-import MikuIcons from '../components/MikuIcons.vue'
-import MikuDecor from '../components/MikuDecor.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 const props = defineProps<{
   timetable: TimetableData
@@ -534,19 +533,10 @@ const conflictingCourses = computed<Course[]>(() => {
     .sort((a, b) => a.startSection - b.startSection)
 })
 
-// Miku translucent crystal palette with a colored edge
-const palette = [
-  'bg-[#39C5BB]/20 text-[#084546] border-white/80 border-l-[3px] border-l-[#22B5AB] dark:bg-[#39C5BB]/24 dark:text-[#DEFCFA] dark:border-[#7AF2E8]/28 dark:border-l-[#7AF2E8]',
-  'bg-[#4FA8FF]/20 text-[#0F355E] border-white/80 border-l-[3px] border-l-[#3B82F6] dark:bg-[#3B82F6]/24 dark:text-[#DCEEFF] dark:border-[#93C5FD]/26 dark:border-l-[#60A5FA]',
-  'bg-[#E12885]/16 text-[#68103D] border-white/80 border-l-[3px] border-l-[#E12885] dark:bg-[#E12885]/24 dark:text-[#FFDCEB] dark:border-[#FF8BC2]/28 dark:border-l-[#FF5FA9]',
-  'bg-[#8B7BFF]/20 text-[#2B2066] border-white/80 border-l-[3px] border-l-[#7C6AF6] dark:bg-[#7C6AF6]/24 dark:text-[#EBE8FF] dark:border-[#C4B5FD]/26 dark:border-l-[#A78BFA]',
-  'bg-[#22C58B]/20 text-[#0A4431] border-white/80 border-l-[3px] border-l-[#10B981] dark:bg-[#10B981]/24 dark:text-[#D6FCEB] dark:border-[#6EE7B7]/26 dark:border-l-[#34D399]',
-  'bg-[#F59E0B]/18 text-[#5E3605] border-white/80 border-l-[3px] border-l-[#F59E0B] dark:bg-[#F59E0B]/24 dark:text-[#FEF5D4] dark:border-[#FCD34D]/26 dark:border-l-[#FBBF24]',
-  'bg-[#06B6D4]/20 text-[#0B404E] border-white/80 border-l-[3px] border-l-[#06B6D4] dark:bg-[#06B6D4]/24 dark:text-[#D4FAFF] dark:border-[#67E8F9]/26 dark:border-l-[#22D3EE]',
-  'bg-[#EC6AA0]/20 text-[#66193B] border-white/80 border-l-[3px] border-l-[#EC4899] dark:bg-[#EC4899]/24 dark:text-[#FDEBF5] dark:border-[#F9A8D4]/26 dark:border-l-[#F472B6]',
-]
-const accentPalette = ['#22B5AB', '#3B82F6', '#E12885', '#7C6AF6', '#10B981', '#F59E0B', '#06B6D4', '#EC4899']
-const accentPaletteDark = ['#7AF2E8', '#60A5FA', '#FF5FA9', '#A78BFA', '#34D399', '#FBBF24', '#22D3EE', '#F472B6']
+// Approved campus course surfaces with non-color labels
+const palette = ['yy-course-blue','yy-course-green','yy-course-blue','yy-course-green','yy-course-blue','yy-course-green','yy-course-blue','yy-course-green']
+const accentPalette = ['#155FC1','#07756E','#155FC1','#07756E','#155FC1','#07756E','#155FC1','#07756E']
+const accentPaletteDark = ['#8ABEFF','#6BD8C5','#8ABEFF','#6BD8C5','#8ABEFF','#6BD8C5','#8ABEFF','#6BD8C5']
 
 function courseClass(c: Course) {
   return palette[c.colorIndex % palette.length]
@@ -591,17 +581,13 @@ function isTodayLane(day: number): boolean {
 <template>
   <div class="ui-page space-y-3.5 sm:space-y-4">
     <!-- Today stage hero: the one loud surface on this screen -->
-    <section class="relative overflow-hidden rounded-[28px] miku-hero miku-prism-sheen px-5 pt-4 pb-4.5 text-white">
-      <MikuDecor
-        variant="equalizer"
-        tone="white"
-        class-name="absolute right-2 bottom-0 w-44 h-16 opacity-25 pointer-events-none"
-      />
+    <section class="relative overflow-hidden rounded-[28px] miku-hero miku-prism-sheen px-5 pt-4 pb-4.5 text-[var(--yy-text)]">
+
 
       <div class="relative z-10 flex items-start justify-between gap-3">
-        <div class="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-white/85">
+        <div class="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--yy-text-muted)]">
           <span class="truncate">{{ timetable.term?.label ?? '尚未同步学期' }}</span>
-          <span class="miku-skew-tag px-2 py-0.5 bg-[#B5165B] text-white text-[12px] font-bold tabular-nums">
+          <span class="miku-skew-tag px-2 py-0.5 bg-[var(--yy-danger-soft)] text-[var(--yy-text)] text-[12px] font-bold tabular-nums">
             <span>第 {{ timetable.currentWeek || 1 }} 周</span>
           </span>
         </div>
@@ -612,9 +598,9 @@ function isTodayLane(day: number): boolean {
           class="hero-icon-btn shrink-0 h-9 w-9 sm:w-auto sm:px-3.5 text-[13px] font-semibold"
           :aria-label="syncing ? '正在同步' : '刷新课表'"
         >
-          <MikuIcons
+          <AppIcon
             name="refresh"
-            class-name="w-4 h-4 text-[#7AF2E8]"
+            class-name="w-4 h-4 text-[var(--yy-primary)]"
             :class="syncing ? 'animate-spin' : ''"
           />
           <span class="hidden sm:inline">{{ syncing ? '同步中' : '刷新' }}</span>
@@ -623,27 +609,27 @@ function isTodayLane(day: number): boolean {
 
       <div class="relative z-10 mt-3">
         <template v-if="heroCourse">
-          <div class="text-[12px] font-semibold text-[#9FF7EF] flex items-center gap-1.5">
+          <div class="text-[12px] font-semibold text-[var(--yy-text-muted)] flex items-center gap-1.5">
             <span
               v-if="heroCourse.phase === 'now'"
-              class="w-1.5 h-1.5 rounded-full bg-[#7AF2E8] shadow-[0_0_0_3px_rgba(122,242,232,0.25)]"
+              class="w-1.5 h-1.5 rounded-full bg-[var(--yy-primary)] shadow-[0_0_0_3px_rgba(122,242,232,0.25)]"
             />
             {{ heroCourse.label }}
           </div>
           <h2 class="mt-0.5 text-[22px] sm:text-2xl font-bold leading-tight tracking-tight line-clamp-2">
             {{ heroCourse.course.name }}
           </h2>
-          <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-white/90">
+          <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[var(--yy-text-muted)]">
             <span class="tabular-nums font-semibold">{{ heroCourse.start }}<template v-if="heroCourse.end">–{{ heroCourse.end }}</template></span>
             <span v-if="heroCourse.course.location">{{ heroCourse.course.location }}</span>
-            <span v-if="heroCourse.course.teacher" class="text-white/75">{{ heroCourse.course.teacher }}</span>
+            <span v-if="heroCourse.course.teacher" class="text-[var(--yy-text-muted)]">{{ heroCourse.course.teacher }}</span>
           </div>
         </template>
         <template v-else>
           <h2 class="text-[22px] sm:text-2xl font-bold leading-tight tracking-tight">
             {{ todayCourses.length > 0 ? '今天的课都上完了' : '今天没有课' }}
           </h2>
-          <div class="mt-1.5 text-[13px] text-white/80">
+          <div class="mt-1.5 text-[13px] text-[var(--yy-text-muted)]">
             上次同步 {{ formatRelativeTime(lastSyncAt) }}
           </div>
         </template>
@@ -658,16 +644,16 @@ function isTodayLane(day: number): boolean {
             class="h-1.5 flex-1 rounded-full"
             :class="
               seg.phase === 'done'
-                ? 'bg-white/30'
+                ? 'bg-[var(--yy-surface-alt)]'
                 : seg.phase === 'now'
-                  ? 'bg-[#7AF2E8] shadow-[0_0_8px_rgba(122,242,232,0.7)]'
+                  ? 'bg-[var(--yy-primary)] shadow-[0_0_8px_rgba(122,242,232,0.7)]'
                   : heroCourse && seg.course.id === heroCourse.course.id
                     ? 'bg-white'
-                    : 'bg-white/55'
+                    : 'bg-[var(--yy-surface-alt)]'
             "
           />
         </div>
-        <div class="mt-1.5 text-[12px] text-white/75 tabular-nums">
+        <div class="mt-1.5 text-[12px] text-[var(--yy-text-muted)] tabular-nums">
           今日 {{ todayTimeline.length }} 节课，已上 {{ todayDoneCount }} 节
         </div>
       </div>
@@ -692,7 +678,7 @@ function isTodayLane(day: number): boolean {
     <details class="glass-panel rounded-3xl p-4 min-w-0">
       <summary class="cursor-pointer font-semibold">选课辅助沙盒</summary>
       <div class="mt-3 space-y-3 min-w-0">
-        <div class="rounded-2xl border border-[#39C5BB]/25 p-3 space-y-3 min-w-0">
+        <div class="rounded-2xl border border-[var(--yy-border)] p-3 space-y-3 min-w-0">
           <h3 class="font-semibold">选课快捷栏</h3>
           <div class="flex flex-wrap gap-2">
             <button v-for="s in summaries" :key="s.id" type="button" class="chip" :class="planner.activePlan === s.id ? 'miku-btn-primary' : ''" :aria-pressed="planner.activePlan === s.id" @click="planner.activePlan = s.id">
@@ -708,7 +694,7 @@ function isTodayLane(day: number): boolean {
             </select>
             <button v-if="!clonePending" type="button" class="chip" :disabled="cloneTarget === planner.activePlan" @click="copyPlan">复制到备选方案</button>
             <template v-else>
-              <button type="button" class="chip text-[#B5165B]" @click="copyPlan">确认覆盖方案 {{ cloneTarget }}</button>
+              <button type="button" class="chip text-[var(--yy-danger)]" @click="copyPlan">确认覆盖方案 {{ cloneTarget }}</button>
               <button type="button" class="chip" @click="clonePending = false">取消</button>
             </template>
           </div>
@@ -727,13 +713,13 @@ function isTodayLane(day: number): boolean {
               <li v-for="m in menuProbe" :key="m.gnmkdm + m.path">{{ m.title }} · {{ m.gnmkdm }} · {{ m.path }}</li>
             </ul>
           </div>
-          <p v-if="plannerWarning" role="alert" class="text-sm text-[#B5165B]">{{ plannerWarning }}</p>
+          <p v-if="plannerWarning" role="alert" class="text-sm text-[var(--yy-danger)]">{{ plannerWarning }}</p>
         </div>
-        <div v-for="course in activePlan.courses" :key="course.id" class="rounded-xl border border-[#39C5BB]/25 p-3 space-y-2 min-w-0">
+        <div v-for="course in activePlan.courses" :key="course.id" class="rounded-xl border border-[var(--yy-border)] p-3 space-y-2 min-w-0">
           <label class="flex items-center gap-2 min-w-0 text-sm">
             <input v-model="course.enabled" type="checkbox" />
             <span class="break-words font-semibold">{{ course.courseName }}</span>
-            <span v-if="planAnalysis.conflictingCourseIds.includes(course.id)" class="text-[#E12885]">冲突</span>
+            <span v-if="planAnalysis.conflictingCourseIds.includes(course.id)" class="text-[var(--yy-danger)]">冲突</span>
           </label>
           <p class="text-xs break-words">{{ course.credit }} 学分 · 教师 {{ course.teacher || '--' }} · 优先级 {{ ({ high: '高', normal: '普通', backup: '备选' })[course.priority] }}</p>
           <p v-for="(slot, i) in course.slots" :key="i" class="text-xs break-words">周{{ dayLabels[slot.dayOfWeek - 1] }} · 第 {{ slot.startSection }}–{{ slot.startSection + slot.sectionSpan - 1 }} 节 · {{ slot.weeksExpr }}</p>
@@ -745,7 +731,7 @@ function isTodayLane(day: number): boolean {
           </div>
         </div>
         <ul v-if="planAnalysis.conflicts.length" class="space-y-1 text-sm min-w-0">
-          <li v-for="(c, i) in planAnalysis.conflicts" :key="i" class="rounded-xl bg-[#E12885]/12 p-2 break-words">{{ c.firstName }}（候选课）与 {{ c.secondName }}（{{ c.type === 'candidate-timetable' ? '当前课表' : '候选课' }}）· 周{{ dayLabels[c.dayOfWeek - 1] }} 第 {{ c.startSection }}–{{ c.endSection }} 节 · 第 {{ c.overlappingWeeks.join('、') }} 周</li>
+          <li v-for="(c, i) in planAnalysis.conflicts" :key="i" class="rounded-xl bg-[var(--yy-danger-soft)] p-2 break-words">{{ c.firstName }}（候选课）与 {{ c.secondName }}（{{ c.type === 'candidate-timetable' ? '当前课表' : '候选课' }}）· 周{{ dayLabels[c.dayOfWeek - 1] }} 第 {{ c.startSection }}–{{ c.endSection }} 节 · 第 {{ c.overlappingWeeks.join('、') }} 周</li>
         </ul>
         <form v-if="pasteOpen" class="space-y-2 min-w-0" @submit.prevent="recognizePaste">
           <label class="text-sm">粘贴教务课程文本<textarea v-model="pasted" required class="glass-input rounded-xl p-2 w-full min-w-0" rows="4" /></label>
@@ -759,7 +745,7 @@ function isTodayLane(day: number): boolean {
           <label class="min-w-0 text-sm">教学班号<input v-model="candidateDraft.classCode" class="glass-input rounded-xl p-2 w-full min-w-0" /></label>
           <label class="min-w-0 text-sm">学分<input v-model.number="candidateDraft.credit" type="number" min="0" max="30" step="any" required class="glass-input rounded-xl p-2 w-full min-w-0" /></label>
           <label class="min-w-0 text-sm">优先级<select v-model="candidateDraft.priority" class="glass-input rounded-xl p-2 w-full min-w-0"><option value="high">高</option><option value="normal">普通</option><option value="backup">备选</option></select></label>
-          <div v-for="(slot, i) in candidateDraft.slots" :key="i" class="space-y-2 rounded-xl border border-[#39C5BB]/25 p-2 min-w-0 sm:col-span-2">
+          <div v-for="(slot, i) in candidateDraft.slots" :key="i" class="space-y-2 rounded-xl border border-[var(--yy-border)] p-2 min-w-0 sm:col-span-2">
             <div class="flex flex-wrap justify-between gap-2"><span>时间段 {{ i + 1 }}</span><button v-if="candidateDraft.slots.length > 1" type="button" class="chip" @click="candidateDraft.slots.splice(i, 1)">删除单段</button></div>
             <div class="grid grid-cols-2 gap-2 min-w-0">
               <label class="min-w-0 text-sm">星期<select v-model.number="slot.dayOfWeek" class="glass-input rounded-xl p-2 w-full min-w-0"><option v-for="(day, index) in dayLabels" :key="day" :value="index + 1">周{{ day }}</option></select></label>
@@ -775,7 +761,7 @@ function isTodayLane(day: number): boolean {
             <button type="submit" class="miku-btn-primary rounded-xl px-3 py-2">{{ candidateDraft.id ? '保存修改' : '添加候选课' }}</button>
             <button type="button" class="chip" @click="formOpen = false">取消</button>
           </div>
-          <p v-if="candidateError" role="alert" class="text-sm text-[#B5165B]">{{ candidateError }}</p>
+          <p v-if="candidateError" role="alert" class="text-sm text-[var(--yy-danger)]">{{ candidateError }}</p>
         </form>
       </div>
     </details>
@@ -787,7 +773,7 @@ function isTodayLane(day: number): boolean {
           type="button"
           @click="selectedWeek = Math.max(1, selectedWeek - 1)"
           :disabled="selectedWeek <= 1"
-          class="w-8 h-8 rounded-full flex items-center justify-center text-lg leading-none text-[#0A6363] dark:text-[#7AF2E8] hover:bg-white/70 dark:hover:bg-white/8 disabled:opacity-35 cursor-pointer transition-colors"
+          class="w-8 h-8 rounded-full flex items-center justify-center text-lg leading-none text-[var(--yy-primary)] dark:text-[var(--yy-primary)] hover:bg-[var(--yy-surface-alt)] dark:hover:bg-[var(--yy-surface-alt)] disabled:opacity-35 cursor-pointer transition-colors"
           aria-label="上一周"
         >
           ‹
@@ -796,7 +782,7 @@ function isTodayLane(day: number): boolean {
           <span>第 {{ selectedWeek }} 周</span>
           <span
             v-if="selectedWeek === timetable.currentWeek"
-            class="w-1.5 h-1.5 rounded-full bg-[#E12885]"
+            class="w-1.5 h-1.5 rounded-full bg-[var(--yy-danger-soft)]"
             title="本周"
           />
         </div>
@@ -804,7 +790,7 @@ function isTodayLane(day: number): boolean {
           type="button"
           @click="selectedWeek = Math.min(totalWeeks, selectedWeek + 1)"
           :disabled="selectedWeek >= totalWeeks"
-          class="w-8 h-8 rounded-full flex items-center justify-center text-lg leading-none text-[#0A6363] dark:text-[#7AF2E8] hover:bg-white/70 dark:hover:bg-white/8 disabled:opacity-35 cursor-pointer transition-colors"
+          class="w-8 h-8 rounded-full flex items-center justify-center text-lg leading-none text-[var(--yy-primary)] dark:text-[var(--yy-primary)] hover:bg-[var(--yy-surface-alt)] dark:hover:bg-[var(--yy-surface-alt)] disabled:opacity-35 cursor-pointer transition-colors"
           aria-label="下一周"
         >
           ›
@@ -828,7 +814,7 @@ function isTodayLane(day: number): boolean {
         >
           {{ conflictCount }} 门时间冲突
         </span>
-        <span v-else class="text-[12px] text-[#3B5B64] dark:text-[#9CC7CC] tabular-nums whitespace-nowrap px-1">
+        <span v-else class="text-[12px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] tabular-nums whitespace-nowrap px-1">
           <template v-if="activeCourses.some(c => c.id.startsWith('planner:'))">本周 {{ activeCourses.filter(c => !c.id.startsWith('planner:')).length }} 门真实课 · {{ activeCourses.filter(c => c.id.startsWith('planner:')).length }} 段拟选</template>
           <template v-else>本周 {{ activeCourses.length }} 门课</template>
         </span>
@@ -838,9 +824,9 @@ function isTodayLane(day: number): boolean {
     <!-- Timetable Sync Warning (Degraded / Cached) -->
     <div
       v-if="timetableStatus"
-      class="overflow-hidden glass-panel rounded-2xl border-l-[3px] border-l-[#B5165B] px-4 py-2.5 flex items-start gap-2.5 text-[12px] text-[#6B133A] dark:text-[#FFD1E5]"
+      class="overflow-hidden glass-panel rounded-2xl border-l-[3px] border-l-[var(--yy-border)] px-4 py-2.5 flex items-start gap-2.5 text-[12px] text-[var(--yy-danger)] dark:text-[var(--yy-danger)]"
     >
-      <MikuIcons name="shield" class-name="w-4 h-4 shrink-0 mt-0.5 text-[#B5165B] dark:text-[#FF85B8]" />
+      <AppIcon name="shield" class-name="w-4 h-4 shrink-0 mt-0.5 text-[var(--yy-danger)] dark:text-[var(--yy-danger)]" />
       <span class="min-w-0 flex-1 leading-relaxed [overflow-wrap:anywhere]">
         <template v-if="timetableStatus.status === 'degraded'">
           {{ timetableStatus.errorMsg || '教务整学期课表不可用，当前已降级显示门户单周课表。' }}
@@ -854,7 +840,7 @@ function isTodayLane(day: number): boolean {
     <!-- Empty-Week Jump Hint -->
     <div
       v-if="activeCourses.length === 0 && timetable.courses.length > 0 && nearestActiveWeek !== null"
-      class="glass-panel rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#23434C] dark:text-[#CBEAE8]"
+      class="glass-panel rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]"
     >
       <span>第 {{ selectedWeek }} 周没有排课</span>
       <button
@@ -867,7 +853,7 @@ function isTodayLane(day: number): boolean {
       </button>
     </div>
 
-    <div v-if="gridOverflows" class="text-[12px] text-[#3B5B64] dark:text-[#9CC7CC] px-1">
+    <div v-if="gridOverflows" class="text-[12px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] px-1">
       有时间冲突的日期已加宽，左右滑动查看
     </div>
 
@@ -876,7 +862,7 @@ function isTodayLane(day: number): boolean {
       <div :style="{ minWidth: `${gridMinWidth}px` }">
         <!-- Day Headers -->
         <div
-          class="grid border-b border-[#39C5BB]/20 dark:border-[#7AF2E8]/14"
+          class="grid border-b border-[var(--yy-border)] dark:border-[var(--yy-border)]"
           :style="{ gridTemplateColumns }"
         >
           <div />
@@ -884,7 +870,7 @@ function isTodayLane(day: number): boolean {
             v-for="d in visibleDays"
             :key="'head-' + d"
             class="relative py-2 text-center"
-            :class="isTodayLane(d) ? 'text-[#0A6363] dark:text-[#7AF2E8]' : 'text-[#11252C] dark:text-[#EAFBF9]'"
+            :class="isTodayLane(d) ? 'text-[var(--yy-primary)] dark:text-[var(--yy-primary)]' : 'text-[var(--yy-text)] dark:text-[var(--yy-text)]'"
           >
             <div class="text-[13px] font-semibold leading-tight">
               <span class="hidden sm:inline">周</span>{{ dayLabels[d - 1] }}
@@ -893,8 +879,8 @@ function isTodayLane(day: number): boolean {
               class="mx-auto mt-0.5 text-[11px] leading-[18px] tabular-nums"
               :class="
                 isTodayLane(d)
-                  ? 'w-fit px-1.5 rounded-full bg-[#0A6363] text-white dark:bg-[#7AF2E8] dark:text-[#062026] font-semibold'
-                  : 'text-[#3B5B64] dark:text-[#9CC7CC]'
+                  ? 'w-fit px-1.5 rounded-full bg-[var(--yy-primary)] text-[var(--yy-on-primary)] dark:bg-[var(--yy-primary)] dark:text-[var(--yy-on-primary)] font-semibold'
+                  : 'text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]'
               "
             >
               {{ weekDayDate(d) }}
@@ -915,8 +901,8 @@ function isTodayLane(day: number): boolean {
               class="flex flex-col items-center justify-center leading-tight tabular-nums"
               :style="{ height: `${ROW_HEIGHT_REF}px` }"
             >
-              <span class="text-[12px] font-bold text-[#11252C] dark:text-[#EAFBF9]">{{ s.section }}</span>
-              <span class="text-[10px] text-[#3B5B64] dark:text-[#9CC7CC]">{{ s.start }}</span>
+              <span class="text-[12px] font-bold text-[var(--yy-text)] dark:text-[var(--yy-text)]">{{ s.section }}</span>
+              <span class="text-[10px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">{{ s.start }}</span>
             </div>
           </div>
 
@@ -925,13 +911,13 @@ function isTodayLane(day: number): boolean {
             v-for="d in visibleDays"
             :key="'day-' + d"
             class="relative"
-            :class="isTodayLane(d) ? 'bg-[#39C5BB]/7 dark:bg-[#7AF2E8]/5' : ''"
+            :class="isTodayLane(d) ? 'bg-[var(--yy-primary-soft)] dark:bg-[var(--yy-primary-soft)]' : ''"
           >
             <div
               v-for="s in sections"
               :key="`line-${d}-${s.section}`"
-              class="border-t border-dashed border-[#39C5BB]/14 dark:border-[#7AF2E8]/9 first:border-t-0"
-              :class="s.section === 5 || s.section === 9 ? 'border-solid! border-[#39C5BB]/22! dark:border-[#7AF2E8]/14!' : ''"
+              class="border-t border-dashed border-[var(--yy-border)] dark:border-[var(--yy-border)] first:border-t-0"
+              :class="s.section === 5 || s.section === 9 ? 'border-solid! border-[var(--yy-border)]! dark:border-[var(--yy-border)]!' : ''"
               :style="{ height: `${ROW_HEIGHT_REF}px` }"
             />
 
@@ -944,9 +930,9 @@ function isTodayLane(day: number): boolean {
               :class="[
                 courseClass(item.course),
                 isNarrow ? 'px-1 pt-1 pb-1' : 'px-1.5 py-1.5',
-                item.course.id.startsWith('planner:') ? 'border-dashed border-[#39C5BB] bg-[#39C5BB]/20' : '',
-                previewHasConflict(item.course.id) ? 'ring-2 ring-[#E12885]' : '',
-                item.hasConflict ? 'ring-1 ring-[#E12885]/70' : '',
+                item.course.id.startsWith('planner:') ? 'border-dashed border-[var(--yy-border)] bg-[var(--yy-primary-soft)]' : '',
+                previewHasConflict(item.course.id) ? 'ring-2 ring-[var(--yy-danger)]' : '',
+                item.hasConflict ? 'ring-1 ring-[var(--yy-danger)]' : '',
               ]"
               :style="{
                 top: `${(item.course.startSection - 1) * ROW_HEIGHT_REF + 2}px`,
@@ -963,10 +949,10 @@ function isTodayLane(day: number): boolean {
               <span
                 v-if="item.course.id.startsWith('planner:')"
                 class="text-[10px] font-semibold pl-1"
-              >拟选 <span v-if="previewHasConflict(item.course.id)" class="text-[#E12885]">冲突</span></span>
+              >拟选 <span v-if="previewHasConflict(item.course.id)" class="text-[var(--yy-danger)]">冲突</span></span>
               <span
                 v-if="item.hasConflict"
-                class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#E12885]"
+                class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--yy-danger-soft)]"
                 aria-hidden="true"
               />
               <div
@@ -996,7 +982,7 @@ function isTodayLane(day: number): boolean {
     <Teleport to="body">
       <div
         v-if="selectedCourse"
-        class="fixed inset-0 z-[60] bg-[#07141E]/48 backdrop-blur-[3px] flex items-end sm:items-center justify-center sm:p-4 miku-fade-in"
+        class="fixed inset-0 z-[60] bg-[var(--yy-primary-soft)] backdrop-blur-[3px] flex items-end sm:items-center justify-center sm:p-4 miku-fade-in"
         @click.self="closeCourseDetail"
       >
         <div
@@ -1005,9 +991,9 @@ function isTodayLane(day: number): boolean {
           aria-modal="true"
           aria-labelledby="course-modal-title"
           tabindex="-1"
-          class="relative overflow-hidden glass-panel w-full sm:max-w-sm rounded-t-[28px] sm:rounded-3xl px-5 pt-3 sm:pt-5 sheet-safe-bottom sm:pb-5 shadow-2xl focus:outline-none miku-sheet-in text-[#11252C] dark:text-[#EAFBF9]"
+          class="relative overflow-hidden glass-panel w-full sm:max-w-sm rounded-t-[28px] sm:rounded-3xl px-5 pt-3 sm:pt-5 sheet-safe-bottom sm:pb-5 shadow-2xl focus:outline-none miku-sheet-in text-[var(--yy-text)] dark:text-[var(--yy-text)]"
         >
-          <div class="sm:hidden mx-auto mb-3 h-1 w-10 rounded-full bg-[#3B5B64]/25 dark:bg-[#9CC7CC]/30" aria-hidden="true" />
+          <div class="sm:hidden mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--yy-primary-soft)] dark:bg-[var(--yy-primary-soft)]" aria-hidden="true" />
 
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0 flex gap-3">
@@ -1018,7 +1004,7 @@ function isTodayLane(day: number): boolean {
               />
               <div class="min-w-0">
                 <h3 id="course-modal-title" class="text-lg font-bold leading-snug">{{ selectedCourse.name }}</h3>
-                <div class="mt-1 text-[13px] text-[#3B5B64] dark:text-[#9CC7CC] tabular-nums">
+                <div class="mt-1 text-[13px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] tabular-nums">
                   周{{ dayLabels[selectedCourse.dayOfWeek - 1] }}
                   <span class="mx-1">
                     第 {{ selectedCourse.startSection }}<template v-if="selectedCourse.sectionSpan > 1">–{{ selectedCourse.startSection + selectedCourse.sectionSpan - 1 }}</template> 节
@@ -1030,28 +1016,28 @@ function isTodayLane(day: number): boolean {
             <button
               type="button"
               @click="closeCourseDetail"
-              class="w-9 h-9 rounded-full bg-[#0A6363]/8 dark:bg-white/8 hover:bg-[#0A6363]/14 dark:hover:bg-white/14 text-[#3B5B64] dark:text-[#9CC7CC] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+              class="w-9 h-9 rounded-full bg-[var(--yy-primary-soft)] dark:bg-[var(--yy-surface-alt)] hover:bg-[var(--yy-primary-soft)] dark:hover:bg-[var(--yy-surface-alt)] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
               aria-label="关闭课程详情"
             >
               ✕
             </button>
           </div>
 
-          <dl class="mt-4 rounded-2xl bg-white/55 dark:bg-white/5 border border-[#39C5BB]/16 dark:border-[#7AF2E8]/10 text-[14px]">
+          <dl class="mt-4 rounded-2xl bg-[var(--yy-surface-alt)] dark:bg-[var(--yy-surface-alt)] border border-[var(--yy-border)] dark:border-[var(--yy-border)] text-[14px]">
             <div class="list-row flex justify-between gap-4 px-4 py-3">
-              <dt class="text-[#3B5B64] dark:text-[#9CC7CC] shrink-0">地点</dt>
+              <dt class="text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] shrink-0">地点</dt>
               <dd class="font-semibold text-right">{{ selectedCourse.location || '--' }}</dd>
             </div>
             <div class="list-row flex justify-between gap-4 px-4 py-3">
-              <dt class="text-[#3B5B64] dark:text-[#9CC7CC] shrink-0">教师</dt>
+              <dt class="text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] shrink-0">教师</dt>
               <dd class="font-semibold text-right">{{ selectedCourse.teacher || '--' }}</dd>
             </div>
             <div class="list-row flex justify-between gap-4 px-4 py-3">
-              <dt class="text-[#3B5B64] dark:text-[#9CC7CC] shrink-0">周次</dt>
+              <dt class="text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] shrink-0">周次</dt>
               <dd class="font-semibold text-right tabular-nums">{{ formatWeeksBitmap(selectedCourse.weeksBitmap) }}</dd>
             </div>
             <div v-if="selectedCourse.note" class="list-row flex justify-between gap-4 px-4 py-3">
-              <dt class="text-[#3B5B64] dark:text-[#9CC7CC] shrink-0">备注</dt>
+              <dt class="text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] shrink-0">备注</dt>
               <dd class="font-medium text-right">{{ selectedCourse.note }}</dd>
             </div>
           </dl>
@@ -1059,7 +1045,7 @@ function isTodayLane(day: number): boolean {
           <div v-if="previewCourse" class="mt-4 space-y-2 text-sm break-words">
             <p>拟选 · 课程号 {{ previewCourse.courseCode || '--' }} · 教学班号 {{ previewCourse.classCode || '--' }}</p>
             <p>优先级 {{ ({ high: '高', normal: '普通', backup: '备选' })[previewCourse.priority] }}</p>
-            <p v-for="(c, i) in previewConflicts" :key="i" class="text-[#E12885]">冲突：{{ c.firstName }} 与 {{ c.secondName }} · 周{{ dayLabels[c.dayOfWeek - 1] }} 第 {{ c.startSection }}–{{ c.endSection }} 节</p>
+            <p v-for="(c, i) in previewConflicts" :key="i" class="text-[var(--yy-danger)]">冲突：{{ c.firstName }} 与 {{ c.secondName }} · 周{{ dayLabels[c.dayOfWeek - 1] }} 第 {{ c.startSection }}–{{ c.endSection }} 节</p>
             <div class="flex flex-wrap gap-2">
               <button type="button" class="chip" :disabled="!previewCourse.courseCode" @click="copyCourseCode(previewCourse.courseCode)">复制课程号</button>
               <button type="button" class="chip" :disabled="!previewCourse.classCode" @click="copyCourseCode(previewCourse.classCode)">复制教学班号</button>
@@ -1068,7 +1054,7 @@ function isTodayLane(day: number): boolean {
           </div>
 
           <div v-if="conflictingCourses.length > 0" class="mt-4 space-y-2">
-            <div class="text-[12px] font-semibold text-[#A61458] dark:text-[#FF99C8]">
+            <div class="text-[12px] font-semibold text-[var(--yy-danger)] dark:text-[var(--yy-danger)]">
               同一时段还有 {{ conflictingCourses.length }} 门课，点击查看
             </div>
             <div class="flex flex-wrap gap-1.5">

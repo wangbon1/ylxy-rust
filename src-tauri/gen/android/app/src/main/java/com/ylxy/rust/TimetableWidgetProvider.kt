@@ -55,49 +55,10 @@ class TimetableWidgetProvider : AppWidgetProvider() {
     )
 
     private fun paletteFor(themeId: String): WidgetPalette {
-        return when (themeId) {
-            "sakura" -> WidgetPalette(
-                bgDrawableRes = R.drawable.widget_bg_sakura,
-                primaryText = Color.parseColor("#2A1620"),
-                mutedText = Color.parseColor("#6D4A58"),
-                finishedText = Color.parseColor("#9A7B88"),
-                accentText = Color.parseColor("#963859"),
-                accentBar = Color.parseColor("#D85B87"),
-                badgeText = Color.parseColor("#A61458"),
-                divider = Color.parseColor("#47D85B87")
-            )
-            "lavender" -> WidgetPalette(
-                bgDrawableRes = R.drawable.widget_bg_lavender,
-                primaryText = Color.parseColor("#1E1A33"),
-                mutedText = Color.parseColor("#5A5378"),
-                finishedText = Color.parseColor("#8A84A3"),
-                accentText = Color.parseColor("#594292"),
-                accentBar = Color.parseColor("#7864C5"),
-                badgeText = Color.parseColor("#7E22CE"),
-                divider = Color.parseColor("#477864C5")
-            )
-            "night" -> WidgetPalette(
-                bgDrawableRes = R.drawable.widget_bg_night,
-                primaryText = Color.parseColor("#EAFBF9"),
-                mutedText = Color.parseColor("#9CC7CC"),
-                finishedText = Color.parseColor("#607E86"),
-                accentText = Color.parseColor("#7AF2E8"),
-                accentBar = Color.parseColor("#7AF2E8"),
-                badgeText = Color.parseColor("#FF99C8"),
-                divider = Color.parseColor("#3D7AF2E8")
-            )
-            else -> WidgetPalette(
-                bgDrawableRes = R.drawable.widget_bg_mint,
-                primaryText = Color.parseColor("#11252C"),
-                mutedText = Color.parseColor("#3B5B64"),
-                finishedText = Color.parseColor("#769198"),
-                accentText = Color.parseColor("#0A6363"),
-                accentBar = Color.parseColor("#39C5BB"),
-                badgeText = Color.parseColor("#A61458"),
-                divider = Color.parseColor("#4D39C5BB")
-            )
-        }
+        return if(themeId=="night") WidgetPalette(R.drawable.yy_widget_night,Color.parseColor("#EDF4FC"),Color.parseColor("#ADC1D5"),Color.parseColor("#ADC1D5"),Color.parseColor("#6BD8C5"),Color.parseColor("#6BD8C5"),Color.parseColor("#F3CB78"),Color.parseColor("#395066"))
+        else WidgetPalette(R.drawable.yy_widget_light,Color.parseColor("#142C40"),Color.parseColor("#496176"),Color.parseColor("#496176"),Color.parseColor("#07756E"),Color.parseColor("#07756E"),Color.parseColor("#845400"),Color.parseColor("#CAD6E2"))
     }
+    override fun onAppWidgetOptionsChanged(context:Context,manager:AppWidgetManager,id:Int,newOptions:android.os.Bundle){updateWidget(context,manager,id)}
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         for (appWidgetId in appWidgetIds) {
@@ -111,7 +72,7 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         if (
             action == Intent.ACTION_DATE_CHANGED ||
             action == Intent.ACTION_TIMEZONE_CHANGED ||
-            action == Intent.ACTION_TIME_CHANGED
+            action == Intent.ACTION_TIME_CHANGED || action == Intent.ACTION_CONFIGURATION_CHANGED
         ) {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, TimetableWidgetProvider::class.java))
@@ -122,15 +83,19 @@ class TimetableWidgetProvider : AppWidgetProvider() {
     }
 
     private fun updateWidget(context: Context, mgr: AppWidgetManager, widgetId: Int) {
-        val views = RemoteViews(context.packageName, R.layout.widget_timetable)
+        val options=mgr.getAppWidgetOptions(widgetId)
+        val spec=layoutSpec(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,250),options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,180),context.resources.configuration.fontScale)
+        val layoutId=when(spec.kind){0->R.layout.widget_timetable_compact;2->R.layout.widget_timetable_expanded;else->R.layout.widget_timetable}
+        val views = RemoteViews(context.packageName, layoutId)
         val prefs = WidgetPrefs.load(context)
-        val effectiveTheme = if (prefs.theme == WidgetPrefs.THEME_FOLLOW_APP) prefs.appTheme else prefs.theme
+        val effectiveTheme = WidgetPrefs.resolveEffectiveTheme(context)
         val palette = paletteFor(effectiveTheme)
         val bgAlpha = ((prefs.opacity.coerceIn(WidgetPrefs.MIN_OPACITY, WidgetPrefs.MAX_OPACITY) * 255) / 100)
             .coerceIn(0, 255)
 
-        // Apply theme palette & opacity (image alpha only, keeping text crisp & readable).
-        views.setImageViewResource(R.id.widget_bg_image, palette.bgDrawableRes)
+        // Opaque content surface; the saved opacity affects the decorative accent only.
+        views.setInt(R.id.widget_root,"setBackgroundResource",palette.bgDrawableRes)
+        views.setImageViewResource(R.id.widget_bg_image, R.drawable.yy_widget_accent)
         views.setInt(R.id.widget_bg_image, "setImageAlpha", bgAlpha)
         views.setInt(R.id.widget_accent_bar, "setBackgroundColor", palette.accentBar)
         views.setInt(R.id.widget_divider, "setBackgroundColor", palette.divider)
@@ -147,6 +112,8 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         views.setTextColor(R.id.widget_exams_empty, palette.mutedText)
         views.setTextColor(R.id.widget_todos_label, palette.accentText)
         views.setTextColor(R.id.widget_todo_more, palette.mutedText)
+        views.setViewVisibility(R.id.widget_summary,if(spec.kind==0) View.GONE else View.VISIBLE)
+        views.setViewVisibility(R.id.widget_divider,View.GONE)
 
         // Distinct PendingIntents (unique requestCodes 0..4) for deep-linking & refresh.
         views.setOnClickPendingIntent(R.id.widget_root, buildOpenTabPendingIntent(context, 0, "timetable"))
@@ -175,7 +142,10 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         val json = try {
             JSONObject(snapshotFile.readText(Charsets.UTF_8))
         } catch (_: Exception) {
-            // Preserve previous rendered widget state on transient read/parse failure
+            // Only update the header so the last valid course snapshot remains visible.
+            val failed=RemoteViews(context.packageName,layoutId)
+            failed.setTextViewText(R.id.widget_header,"读取失败 · 点击刷新重试")
+            mgr.partiallyUpdateAppWidget(widgetId,failed)
             return
         }
 
@@ -208,7 +178,10 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             hasValidStart && rawWeek > totalWeeks -> "$dayLabel · 非教学周 · $dateShort"
             else -> "$dayLabel · 今日日程 · $dateShort"
         }
-        views.setTextViewText(R.id.widget_header, headerText)
+        val cacheState=snapshotAgeLabel(json.optLong("updatedAt",0),System.currentTimeMillis())
+        views.setTextViewText(R.id.widget_header, if(cacheState=="旧缓存"||cacheState=="未同步") "$cacheState · $headerText" else headerText)
+        val updatedMillis=json.optLong("updatedAt",0)*1000L
+        val updateLabel=if(updatedMillis>0) java.text.SimpleDateFormat("HH:mm",java.util.Locale.CHINA).format(java.util.Date(updatedMillis)) else "--:--"
 
         // Parse section bell times
         val secStartMap = mutableMapOf<Int, String>()
@@ -314,87 +287,51 @@ class TimetableWidgetProvider : AppWidgetProvider() {
         // Compact header counters
         views.setTextViewText(
             R.id.widget_summary,
-            "课${todayCourses.size} 考${upcomingExams.size} 待${pendingTodos.size}"
+            "课${todayCourses.size} 考${upcomingExams.size} 待${pendingTodos.size} · $cacheState $updateLabel"
         )
 
         hideAllSections(views)
         views.setViewVisibility(R.id.widget_empty, View.GONE)
-        // Section 1: Courses (smart prioritization when overflowing slot budget)
-        val courseBudget = 3
-        run {
-            views.setViewVisibility(R.id.widget_courses_box, View.VISIBLE)
-            if (todayCourses.isEmpty()) {
-                val msg = if (!inTerm && hasValidStart) "当前非教学周" else "今天没有课"
-                views.setTextViewText(R.id.widget_courses_empty, msg)
-                views.setViewVisibility(R.id.widget_courses_empty, View.VISIBLE)
+        views.setViewVisibility(R.id.widget_courses_box,View.VISIBLE)
+        if(todayCourses.isEmpty()) {
+            val msg=if(!inTerm&&hasValidStart) "当前非教学周" else "今天没有课"
+            views.setTextViewText(R.id.widget_courses_empty, if(spec.kind==0&&upcomingExams.isNotEmpty()) "${upcomingExams.first().badge} ${upcomingExams.first().title}" else if(spec.kind==0&&pendingTodos.isNotEmpty()) "待办 · ${pendingTodos.first().title}" else msg)
+            views.setViewVisibility(R.id.widget_courses_empty,View.VISIBLE)
+        } else {
+            val selected=selectPriorityCourses(todayCourses,spec.courses)
+            val titles=listOf(R.id.widget_slot_1,R.id.widget_slot_2,R.id.widget_slot_3)
+            val metas=listOf(R.id.widget_slot_1_meta,R.id.widget_slot_2_meta,R.id.widget_slot_3_meta)
+            selected.forEachIndexed { i,row ->
+                views.setTextViewText(titles[i],row.title)
+                views.setTextColor(titles[i],if(row.status==0)palette.accentText else if(row.status==2)palette.finishedText else palette.primaryText)
+                views.setViewVisibility(titles[i],View.VISIBLE)
+                views.setTextViewText(metas[i],row.meta)
+                views.setTextColor(metas[i],palette.mutedText)
+                views.setViewVisibility(metas[i],if(spec.hideMeta)View.GONE else View.VISIBLE)
+            }
+        }
+        if(spec.kind>0){
+            if(upcomingExams.isNotEmpty()) {
+                val exam=upcomingExams.first()
+                views.setViewVisibility(R.id.widget_exams_box,View.VISIBLE)
+                views.setViewVisibility(R.id.widget_exam_1,View.VISIBLE)
+                views.setTextViewText(R.id.widget_exam_1_title,exam.title)
+                views.setTextViewText(R.id.widget_exam_1_badge,exam.badge)
+                views.setTextColor(R.id.widget_exam_1_title,palette.primaryText)
+                views.setTextColor(R.id.widget_exam_1_badge,palette.badgeText)
             } else {
-                views.setViewVisibility(R.id.widget_courses_empty, View.GONE)
-                val visibleCourses = selectPriorityCourses(todayCourses, courseBudget)
-                val slotIds = listOf(
-                    R.id.widget_slot_1 to R.id.widget_slot_1_meta,
-                    R.id.widget_slot_2 to R.id.widget_slot_2_meta,
-                    R.id.widget_slot_3 to R.id.widget_slot_3_meta,
-                    R.id.widget_slot_4 to R.id.widget_slot_4_meta
-                )
-                visibleCourses.forEachIndexed { idx, row ->
-                    val (tId, mId) = slotIds[idx]
-                    val titleColor = when (row.status) {
-                        0 -> palette.accentText
-                        2 -> palette.finishedText
-                        else -> palette.primaryText
-                    }
-                    val metaColor = if (row.status == 2) palette.finishedText else palette.mutedText
-                    views.setTextViewText(tId, row.title)
-                    views.setTextColor(tId, titleColor)
-                    views.setTextViewText(mId, row.meta)
-                    views.setTextColor(mId, metaColor)
-                    views.setViewVisibility(tId, View.VISIBLE)
-                    views.setViewVisibility(mId, View.VISIBLE)
-                }
-                val hiddenCount = todayCourses.size - visibleCourses.size
-                if (hiddenCount > 0) {
-                    views.setTextViewText(R.id.widget_course_more, "今日还有 ${hiddenCount} 节课未展开，点击查看全部")
-                    views.setViewVisibility(R.id.widget_course_more, View.VISIBLE)
-                }
+                views.setViewVisibility(R.id.widget_exams_box,View.VISIBLE)
+                views.setViewVisibility(R.id.widget_exams_empty,View.VISIBLE)
+                views.setTextViewText(R.id.widget_exams_empty,"暂无近期考试")
+                views.setTextColor(R.id.widget_exams_empty,palette.mutedText)
             }
-        }
-
-        // Section 2: Upcoming Exams (up to 2)
-        run {
-            views.setViewVisibility(R.id.widget_exams_box, View.VISIBLE)
-            views.setViewVisibility(R.id.widget_exams_divider, View.VISIBLE)
-            views.setViewVisibility(R.id.widget_exams_empty, if (upcomingExams.isEmpty()) View.VISIBLE else View.GONE)
-            val examSlots = listOf(
-                Triple(R.id.widget_exam_1, R.id.widget_exam_1_title, R.id.widget_exam_1_badge),
-                Triple(R.id.widget_exam_2, R.id.widget_exam_2_title, R.id.widget_exam_2_badge)
-            )
-            upcomingExams.take(2).forEachIndexed { idx, exam ->
-                val (rowId, titleId, badgeId) = examSlots[idx]
-                views.setTextViewText(titleId, exam.title)
-                views.setTextColor(titleId, palette.primaryText)
-                views.setTextViewText(badgeId, exam.badge)
-                views.setTextColor(badgeId, palette.badgeText)
-                views.setViewVisibility(rowId, View.VISIBLE)
-            }
-        }
-
-        // Section 3: Pending Todos (up to 2 + overflow hint)
-        if (pendingTodos.isNotEmpty()) {
-            views.setViewVisibility(R.id.widget_todos_box, View.VISIBLE)
-            val showTopDivider = true
-            views.setViewVisibility(R.id.widget_todos_divider, if (showTopDivider) View.VISIBLE else View.GONE)
-            val todoIds = listOf(R.id.widget_todo_1, R.id.widget_todo_2)
-            pendingTodos.take(2).forEachIndexed { idx, todo ->
-                val id = todoIds[idx]
-                val line = if (todo.dueAt.isNotBlank()) "☐ ${todo.title} · ${todo.dueAt.replace('T', ' ')}" else "☐ ${todo.title}"
-                views.setTextViewText(id, line)
-                views.setTextColor(id, palette.primaryText)
-                views.setViewVisibility(id, View.VISIBLE)
-            }
-            val hiddenTodos = pendingTodos.size - 2
-            if (hiddenTodos > 0) {
-                views.setTextViewText(R.id.widget_todo_more, "还有 ${hiddenTodos} 项未完成待办")
-                views.setViewVisibility(R.id.widget_todo_more, View.VISIBLE)
+            if(pendingTodos.isNotEmpty()&&(spec.kind==2||upcomingExams.isEmpty())){
+                views.setViewVisibility(R.id.widget_todos_box,View.VISIBLE)
+                views.setViewVisibility(R.id.widget_todo_1,View.VISIBLE)
+                views.setTextViewText(R.id.widget_todo_1,"待办 · ${pendingTodos.first().title}")
+                views.setTextColor(R.id.widget_todo_1,palette.mutedText)
+                views.setViewVisibility(R.id.widget_todos_divider,View.GONE)
+                if(spec.kind==1)views.setViewVisibility(R.id.widget_exams_box,View.GONE)
             }
         }
 
@@ -438,6 +375,12 @@ class TimetableWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+        internal data class LayoutSpec(val kind:Int,val courses:Int,val hideMeta:Boolean)
+        internal fun layoutSpec(width:Int,height:Int,fontScale:Float=1f):LayoutSpec {
+            val kind=if(width>=320&&height>=260&&fontScale<1.75f)2 else if(width>=240&&height>=170&&(fontScale<=1.15f||height>=240))1 else 0
+            return LayoutSpec(kind,if(kind==2){if(fontScale>=1.15f)2 else 3}else 1,height<160&&fontScale>1.3f)
+        }
+
         internal fun newestSnapshot(files: List<File>): File? =
             files.filter { it.isFile }.maxByOrNull { it.lastModified() }
 
@@ -500,6 +443,12 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             val rawWeek = if (diffDays < 0) 0 else (diffDays / 7 + 1)
             val inTerm = rawWeek in 1..safeTotal
             return Triple(true, rawWeek, inTerm)
+        }
+
+        internal fun snapshotAgeLabel(updatedSeconds:Long,nowMillis:Long):String = when {
+            updatedSeconds<=0 -> "未同步"
+            nowMillis/1000L-updatedSeconds>86400L -> "旧缓存"
+            else -> "本地缓存"
         }
 
         internal fun selectPriorityCourseIndices(statuses: List<Int>, budget: Int): List<Int> {

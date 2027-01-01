@@ -3,8 +3,7 @@ import { computed, ref, watch } from 'vue'
 import type { LightApp, ModuleSyncStatus, ProviderMode } from '../types'
 import { api } from '../api/client'
 import { filterAvailableBuiltinServices, filterPendingServices } from '../servicesCatalog'
-import MikuIcons from '../components/MikuIcons.vue'
-import MikuDecor from '../components/MikuDecor.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 const props = defineProps<{
   apps: LightApp[]
@@ -126,7 +125,7 @@ async function togglePin(app: LightApp) {
         <button v-for="item in shortcuts" :key="item.tab" type="button"
           class="glass-tile rounded-2xl p-3 flex items-center gap-2 text-left text-sm font-semibold cursor-pointer"
           @click="onShortcutClick(item.tab)">
-          <MikuIcons :name="item.icon" class-name="w-5 h-5 shrink-0 text-[#0A6363] dark:text-[#7AF2E8]" />
+          <AppIcon :name="item.icon" class-name="w-5 h-5 shrink-0 text-[var(--yy-primary)] dark:text-[var(--yy-primary)]" />
           {{ item.label }}
         </button>
       </div>
@@ -135,7 +134,7 @@ async function togglePin(app: LightApp) {
       <div class="flex items-center justify-between gap-3">
         <div>
           <h2 class="font-bold text-base">校园服务目录</h2>
-          <p class="text-xs text-[#3B5B64] dark:text-[#9CC7CC] mt-0.5">
+          <p class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] mt-0.5">
             已同步 {{ apps.length }} 项服务
           </p>
         </div>
@@ -153,7 +152,7 @@ async function togglePin(app: LightApp) {
     </section>
 
     <div v-if="appsStatus?.status === 'error'" role="status"
-      class="glass-panel rounded-2xl p-3 text-xs border-l-[3px] border-l-[#E12885]">
+      class="glass-panel rounded-2xl p-3 text-xs border-l-[3px] border-l-[var(--yy-border)]">
       目录同步失败，{{ apps.length ? '当前显示本地缓存。' : '请检查登录状态后刷新。' }}
       <span v-if="lastCatalogSync">最近同步记录：{{ lastCatalogSync }}。</span>
       {{ appsStatus.errorMsg || '' }}
@@ -165,14 +164,14 @@ async function togglePin(app: LightApp) {
         <div v-for="app in pinnedApps" :key="app.id" class="relative glass-tile rounded-3xl">
           <button type="button" @click="emit('openApp', app.id)"
             class="w-full h-full text-left rounded-3xl p-4 pr-9 flex flex-col gap-3">
-            <span class="w-10 h-10 rounded-2xl bg-[#39C5BB]/15 border border-[#39C5BB]/35 flex items-center justify-center text-[#0A6363] dark:text-[#7AF2E8]">
-              <MikuIcons :name="appIconName(app.iconKey)" class-name="w-5 h-5" />
+            <span class="w-10 h-10 rounded-2xl bg-[var(--yy-primary-soft)] border border-[var(--yy-border)] flex items-center justify-center text-[var(--yy-primary)] dark:text-[var(--yy-primary)]">
+              <AppIcon :name="appIconName(app.iconKey)" class-name="w-5 h-5" />
             </span>
             <span class="font-semibold text-sm break-words">{{ app.title }}</span>
           </button>
           <button type="button" :disabled="pendingPins.includes(app.id)" @click="togglePin(app)"
             :aria-label="'取消置顶 ' + app.title"
-            class="absolute top-2 right-2 w-8 h-8 text-[#A61458] dark:text-[#FF85C0]">★</button>
+            class="absolute top-2 right-2 w-8 h-8 text-[var(--yy-danger)] dark:text-[var(--yy-text)]">★</button>
         </div>
       </div>
     </section>
@@ -188,15 +187,15 @@ async function togglePin(app: LightApp) {
         <div v-for="app in group.apps" :key="app.id" class="relative glass-tile rounded-3xl">
           <button type="button" @click="emit('openApp', app.id)"
             class="w-full h-full text-left rounded-3xl p-4 pr-9 flex flex-col gap-3">
-            <span class="w-10 h-10 rounded-2xl bg-white/70 dark:bg-white/10 border border-white/65 dark:border-[#7AF2E8]/22 flex items-center justify-center text-[#0A6363] dark:text-[#7AF2E8]">
-              <MikuIcons :name="appIconName(app.iconKey)" class-name="w-5 h-5" />
+            <span class="w-10 h-10 rounded-2xl bg-[var(--yy-surface-alt)] dark:bg-[var(--yy-surface-alt)] border border-[var(--yy-border)] dark:border-[var(--yy-border)] flex items-center justify-center text-[var(--yy-primary)] dark:text-[var(--yy-primary)]">
+              <AppIcon :name="appIconName(app.iconKey)" class-name="w-5 h-5" />
             </span>
             <span class="font-semibold text-sm break-words">{{ app.title }}</span>
-            <span v-if="app.description && app.description !== app.title" class="text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] line-clamp-2">{{ app.description }}</span>
+            <span v-if="app.description && app.description !== app.title" class="text-[11px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] line-clamp-2">{{ app.description }}</span>
           </button>
           <button type="button" :disabled="pendingPins.includes(app.id)" @click="togglePin(app)"
             :aria-label="(app.pinned ? '取消置顶 ' : '置顶 ') + app.title"
-            class="absolute top-2 right-2 w-8 h-8 text-[#A61458] dark:text-[#FF85C0]">
+            class="absolute top-2 right-2 w-8 h-8 text-[var(--yy-danger)] dark:text-[var(--yy-text)]">
             {{ app.pinned ? '★' : '☆' }}
           </button>
         </div>
@@ -206,14 +205,14 @@ async function togglePin(app: LightApp) {
     <section v-if="filteredBuiltinServices.length" class="glass-panel rounded-3xl p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
         <h3 class="section-title">官方直达与已核验入口</h3>
-        <span class="text-xs text-[#3B5B64] dark:text-[#9CC7CC] tabular-nums">{{ filteredBuiltinServices.length }} 项</span>
+        <span class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] tabular-nums">{{ filteredBuiltinServices.length }} 项</span>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <button v-for="svc in filteredBuiltinServices" :key="svc.id" type="button"
           class="glass-tile rounded-2xl p-3 w-full text-left flex items-start gap-3 cursor-pointer"
           @click="emit('openApp', svc.id)">
-          <span class="w-9 h-9 rounded-xl bg-[#39C5BB]/14 border border-[#39C5BB]/30 flex items-center justify-center shrink-0 text-[#0A6363] dark:text-[#7AF2E8]">
-            <MikuIcons :name="appIconName(svc.iconKey)" class-name="w-4.5 h-4.5" />
+          <span class="w-9 h-9 rounded-xl bg-[var(--yy-primary-soft)] border border-[var(--yy-border)] flex items-center justify-center shrink-0 text-[var(--yy-primary)] dark:text-[var(--yy-primary)]">
+            <AppIcon :name="appIconName(svc.iconKey)" class-name="w-4.5 h-4.5" />
           </span>
           <span class="min-w-0 flex-1 flex flex-col gap-1">
             <span class="flex flex-wrap items-center gap-2">
@@ -225,7 +224,7 @@ async function togglePin(app: LightApp) {
                 {{ svc.lane === 'in_app' ? '校内免登' : '系统浏览器' }}
               </span>
             </span>
-            <span class="text-xs text-[#3B5B64] dark:text-[#9CC7CC] leading-snug">{{ svc.description }}</span>
+            <span class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] leading-snug">{{ svc.description }}</span>
           </span>
         </button>
       </div>
@@ -233,19 +232,19 @@ async function togglePin(app: LightApp) {
 
     <section v-if="pendingServices.length && authMode === 'ylu_web'" class="glass-panel rounded-3xl p-4 space-y-3">
       <h3 class="section-title">待接入服务</h3>
-      <p class="text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
+      <p class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
         以下服务尚未完成接口或入口核实，暂不可直接访问。
       </p>
       <ul class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <li v-for="item in pendingServices" :key="item.title" class="glass-tile rounded-2xl p-3 flex flex-col gap-1">
           <span class="text-sm font-semibold">{{ item.title }}</span>
-          <span class="text-xs text-[#3B5B64] dark:text-[#9CC7CC]">{{ item.status }}</span>
+          <span class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">{{ item.status }}</span>
         </li>
       </ul>
     </section>
 
     <div v-if="!filteredApps.length && !filteredBuiltinServices.length && !(authMode === 'ylu_web' && pendingServices.length)" class="glass-panel rounded-3xl py-12 px-6 text-center text-sm flex flex-col items-center gap-3">
-      <MikuDecor variant="ribbon-bow" tone="teal" class-name="w-14 h-8 opacity-55" />
+
       <p>{{ apps.length ? '没有符合筛选条件的服务' : authMode === 'ylu_web' ? '请登录校园门户后刷新目录' : '暂无校园服务' }}</p>
       <button v-if="apps.length" type="button" class="chip" @click="query = ''; category = '全部'; collapsed = []">清除筛选</button>
     </div>

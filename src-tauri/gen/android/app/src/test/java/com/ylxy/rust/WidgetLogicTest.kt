@@ -91,4 +91,28 @@ class WidgetLogicTest {
             TimetableWidgetProvider.selectPriorityCourseIndices(listOf(2, 0, 1), 3)
         )
     }
+
+    @Test
+    fun layoutSpec_usesActualSizeThresholds() {
+        assertEquals(0,TimetableWidgetProvider.layoutSpec(180,110).kind)
+        assertEquals(0,TimetableWidgetProvider.layoutSpec(239,180).kind)
+        assertEquals(1,TimetableWidgetProvider.layoutSpec(250,180).kind)
+        assertEquals(1,TimetableWidgetProvider.layoutSpec(360,180).kind)
+        assertEquals(2,TimetableWidgetProvider.layoutSpec(360,300).kind)
+    }
+    @Test
+    fun layoutSpec_reducesRowsInsteadOfShrinkingLargeText() {
+        assertEquals(3,TimetableWidgetProvider.layoutSpec(360,300,1f).courses)
+        assertEquals(2,TimetableWidgetProvider.layoutSpec(360,300,1.3f).courses)
+        assertEquals(1,TimetableWidgetProvider.layoutSpec(360,300,2f).courses)
+        assertEquals(0,TimetableWidgetProvider.layoutSpec(250,180,1.3f).kind)
+        assertTrue(TimetableWidgetProvider.layoutSpec(180,110,1.5f).hideMeta)
+    }
+    @Test
+    fun snapshotAgeLabel_marksOldCacheWithoutDiscardingContent() {
+        assertEquals("未同步",TimetableWidgetProvider.snapshotAgeLabel(0,100000000L))
+        assertEquals("本地缓存",TimetableWidgetProvider.snapshotAgeLabel(1000,87400000L))
+        assertEquals("旧缓存",TimetableWidgetProvider.snapshotAgeLabel(1000,87401000L))
+        assertEquals("本地缓存",TimetableWidgetProvider.snapshotAgeLabel(100001,100000000L))
+    }
 }

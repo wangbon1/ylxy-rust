@@ -4,8 +4,7 @@ import { themes, type ThemeId } from '../themes'
 import { dockTabs, tabKeys, tabLabels, setDockTab, type TabKey } from '../navigation'
 import type { AuthStatus, CasChallenge, EndpointConfig, ProviderMode, WidgetThemeId } from '../types'
 import { api, formatKeyBackend, formatRelativeTime, isAndroidBridgeAvailable } from '../api/client'
-import MikuIcons from '../components/MikuIcons.vue'
-import MikuDecor from '../components/MikuDecor.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 const props = defineProps<{
   auth: AuthStatus
@@ -47,9 +46,9 @@ const widgetThemeOptions: { id: WidgetThemeId; name: string; colors: [string, st
 ]
 
 const widgetOpacityPresets = [
-  { label: '轻透', value: 55 },
-  { label: '磨砂', value: 80 },
-  { label: '清晰', value: 95 },
+  { label: '弱装饰', value: 55 },
+  { label: '中装饰', value: 80 },
+  { label: '强装饰', value: 95 },
 ]
 
 const effectiveWidgetTheme = computed<ThemeId>(() =>
@@ -57,53 +56,8 @@ const effectiveWidgetTheme = computed<ThemeId>(() =>
 )
 
 const widgetPreviewStyle = computed(() => {
-  const alpha = (Math.max(25, Math.min(100, widgetOpacity.value)) / 100).toFixed(2)
-  switch (effectiveWidgetTheme.value) {
-    case 'sakura':
-      return {
-        bg: `linear-gradient(135deg, rgba(255, 243, 247, ${alpha}), rgba(253, 230, 238, ${alpha}))`,
-        border: 'rgba(216, 91, 135, 0.55)',
-        accent: '#963859',
-        bar: '#D85B87',
-        badge: '#A61458',
-        text: '#2A1620',
-        muted: '#6D4A58',
-        divider: 'rgba(216, 91, 135, 0.25)',
-      }
-    case 'lavender':
-      return {
-        bg: `linear-gradient(135deg, rgba(245, 242, 255, ${alpha}), rgba(234, 228, 252, ${alpha}))`,
-        border: 'rgba(120, 100, 197, 0.55)',
-        accent: '#594292',
-        bar: '#7864C5',
-        badge: '#7E22CE',
-        text: '#1E1A33',
-        muted: '#5A5378',
-        divider: 'rgba(120, 100, 197, 0.25)',
-      }
-    case 'night':
-      return {
-        bg: `linear-gradient(135deg, rgba(11, 26, 38, ${alpha}), rgba(20, 29, 54, ${alpha}))`,
-        border: 'rgba(122, 242, 232, 0.4)',
-        accent: '#7AF2E8',
-        bar: '#7AF2E8',
-        badge: '#FF99C8',
-        text: '#EAFBF9',
-        muted: '#9CC7CC',
-        divider: 'rgba(122, 242, 232, 0.24)',
-      }
-    default:
-      return {
-        bg: `linear-gradient(135deg, rgba(234, 251, 249, ${alpha}), rgba(243, 236, 249, ${alpha}))`,
-        border: 'rgba(57, 197, 187, 0.58)',
-        accent: '#0A6363',
-        bar: '#39C5BB',
-        badge: '#A61458',
-        text: '#11252C',
-        muted: '#3B5B64',
-        divider: 'rgba(57, 197, 187, 0.28)',
-      }
-  }
+  const dark=effectiveWidgetTheme.value==='night'
+  return dark?{bg:'#142536',border:'#395066',accent:'#6BD8C5',bar:'#6BD8C5',badge:'#F3CB78',text:'#EDF4FC',muted:'#ADC1D5',divider:'#395066'}:{bg:'#FFFFFF',border:'#CAD6E2',accent:'#07756E',bar:'#07756E',badge:'#845400',text:'#142C40',muted:'#496176',divider:'#CAD6E2'}
 })
 
 function selectWidgetTheme(id: WidgetThemeId) {
@@ -271,7 +225,7 @@ onMounted(() => {
       <div>
         <h2 class="section-title">外观主题</h2>
         <button type="button" class="ui-system-button" @click="emit('followSystem')">跟随系统</button>
-        <p class="mt-1 text-xs text-[#3B5B64] dark:text-[#9CC7CC]">选择配色后立即应用，并在本机保存。</p>
+        <p class="mt-1 text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">选择配色后立即应用，并在本机保存。</p>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <button
@@ -283,7 +237,7 @@ onMounted(() => {
           class="theme-option rounded-2xl p-2.5 text-left text-xs font-semibold"
         >
           <span
-            class="block h-10 rounded-xl mb-2 border border-white/45"
+            class="block h-10 rounded-xl mb-2 border border-[var(--yy-border)]"
             :style="{ background: 'linear-gradient(135deg, ' + option.colors[0] + ', ' + option.colors[1] + ')' }"
           />
           <span>{{ option.name }}</span>
@@ -297,9 +251,9 @@ onMounted(() => {
       <div class="flex flex-wrap items-start justify-between gap-2.5">
         <div class="min-w-0 flex-1">
           <h2 class="section-title">桌面小组件外观</h2>
-          <p class="mt-1 text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
-            为 Android「今日日程」小组件单独设置主题与背景透明度。
-            <span v-if="!isAndroid">（当前为非 Android 端，配置仅作预览与本地保存）</span>
+          <p class="mt-1 text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
+            为 Android「今日日程」小组件单独设置主题与装饰透明度。
+            <span v-if="!isAndroid">（Web端预览；课程文字底板始终不透明）</span>
           </p>
         </div>
         <div v-if="isAndroid" class="flex flex-wrap items-center gap-2 shrink-0">
@@ -332,8 +286,8 @@ onMounted(() => {
         class="rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed border flex flex-wrap items-center justify-between gap-2"
         :class="
           widgetPinNotice.kind === 'warn'
-            ? 'bg-[#FFFBEB]/92 dark:bg-[#3A280A]/76 border-[#F59E0B]/45 text-[#853D0A] dark:text-[#FDE68A]'
-            : 'bg-[#E6FAF8]/90 dark:bg-[#0D2E35]/78 border-[#39C5BB]/45 text-[#0A6363] dark:text-[#7AF2E8]'
+            ? 'bg-[var(--yy-primary-soft)] dark:bg-[var(--yy-primary-soft)] border-[var(--yy-border)] text-[var(--yy-text)] dark:text-[var(--yy-text)]'
+            : 'bg-[var(--yy-primary-soft)] dark:bg-[var(--yy-primary-soft)] border-[var(--yy-border)] text-[var(--yy-primary)] dark:text-[var(--yy-primary)]'
         "
       >
         <span class="min-w-0 flex-1">{{ widgetPinNotice.text }}</span>
@@ -357,7 +311,7 @@ onMounted(() => {
           class="theme-option rounded-2xl p-2 text-left text-xs font-semibold"
         >
           <span
-            class="block h-7 rounded-xl mb-1.5 border border-white/45"
+            class="block h-7 rounded-xl mb-1.5 border border-[var(--yy-border)]"
             :style="{ background: 'linear-gradient(135deg, ' + option.colors[0] + ', ' + option.colors[1] + ')' }"
           />
           <span class="block truncate">
@@ -369,10 +323,10 @@ onMounted(() => {
 
       <div class="space-y-2">
         <div class="flex items-center justify-between gap-2 text-xs">
-          <label for="widget-opacity-slider" class="font-semibold text-[#11252C] dark:text-[#EAFBF9]">
-            背景透明度
+          <label for="widget-opacity-slider" class="font-semibold text-[var(--yy-text)] dark:text-[var(--yy-text)]">
+            装饰透明度
           </label>
-          <span class="tabular-nums font-bold text-[#0A6363] dark:text-[#7AF2E8]">
+          <span class="tabular-nums font-bold text-[var(--yy-primary)] dark:text-[var(--yy-primary)]">
             {{ widgetOpacity }}%
           </span>
         </div>
@@ -397,7 +351,7 @@ onMounted(() => {
             :class="
               widgetOpacity === preset.value
                 ? 'miku-btn-primary'
-                : 'glass-tile text-[#3B5B64] dark:text-[#9CC7CC]'
+                : 'glass-tile text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]'
             "
           >
             {{ preset.label }} {{ preset.value }}%
@@ -446,32 +400,28 @@ onMounted(() => {
         </div>
       </div>
 
-      <p class="text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] leading-relaxed">
+      <p class="text-[11px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] leading-relaxed">
         提示：若一键添加未弹出，请开启「桌面快捷方式」权限，或在桌面双指捏合 → 添加小部件 → 底部「Android 小部件」中查找「智慧榆苑轻享」。
       </p>
     </section>
 
     <!-- Account & Mode Card -->
     <div class="relative overflow-hidden glass-panel rounded-3xl p-5 space-y-4">
-      <MikuDecor
-        variant="stage-corner"
-        :tone="darkMode ? 'dark' : 'light'"
-        class-name="absolute right-0 bottom-0 w-44 h-24 opacity-25"
-      />
+
 
       <div class="relative z-10 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
           <div class="relative w-11 h-11 rounded-2xl miku-btn-primary flex items-center justify-center shrink-0">
-            <MikuIcons name="brand" class-name="w-6 h-6 text-white" />
-            <span class="miku-chamfer absolute -bottom-1 -right-1 px-1 py-0.5 bg-[#BE185D] text-[8px] leading-none font-bold text-white tabular-nums">
+            <AppIcon name="brand" class-name="w-6 h-6 text-[var(--yy-text)]" />
+            <span class="miku-chamfer absolute -bottom-1 -right-1 px-1 py-0.5 bg-[var(--yy-primary-soft)] text-[8px] leading-none font-bold text-[var(--yy-text)] tabular-nums">
               01
             </span>
           </div>
           <div class="min-w-0">
             <div class="font-bold text-base">账号与数据源</div>
-            <div class="flex flex-wrap items-center gap-1.5 text-xs text-[#3B5B64] dark:text-[#9CC7CC] mt-0.5">
+            <div class="flex flex-wrap items-center gap-1.5 text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] mt-0.5">
               <template v-if="auth.loggedIn">
-                <span class="font-medium text-[#11252C] dark:text-[#EAFBF9] truncate">
+                <span class="font-medium text-[var(--yy-text)] dark:text-[var(--yy-text)] truncate">
                   {{ auth.displayName ?? auth.studentId }}
                 </span>
                 <span class="miku-chamfer px-2 py-0.5 miku-badge-teal text-[10px] font-semibold tabular-nums">
@@ -487,9 +437,9 @@ onMounted(() => {
           @click="emit('toggleDark')"
           class="glass-tile px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
         >
-          <MikuIcons
+          <AppIcon
             :name="darkMode ? 'sun' : 'moon'"
-            class-name="w-3.5 h-3.5 text-[#0A6363] dark:text-[#7AF2E8]"
+            class-name="w-3.5 h-3.5 text-[var(--yy-primary)] dark:text-[var(--yy-primary)]"
           />
           <span>{{ darkMode ? '初音晴空' : '星夜舞台' }}</span>
         </button>
@@ -503,7 +453,7 @@ onMounted(() => {
           :class="
             auth.mode === 'mock'
               ? 'miku-btn-primary'
-              : 'glass-tile text-[#3B5B64] dark:text-[#9CC7CC]'
+              : 'glass-tile text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]'
           "
         >
           离线演示 (Mock)
@@ -515,7 +465,7 @@ onMounted(() => {
           :class="
             auth.mode === 'ylu_web'
               ? 'miku-btn-primary'
-              : 'glass-tile text-[#3B5B64] dark:text-[#9CC7CC]'
+              : 'glass-tile text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]'
           "
         >
           校园实网 (CAS RSA)
@@ -525,9 +475,9 @@ onMounted(() => {
       <!-- Android YLU Web Mode: primary WebView auth (avoids rustls legacy TLS 1.2 CBC failure) -->
       <div
         v-if="auth.mode === 'ylu_web' && isAndroid"
-        class="relative z-10 space-y-3 pt-3 border-t border-[#39C5BB]/22 dark:border-[#7AF2E8]/16"
+        class="relative z-10 space-y-3 pt-3 border-t border-[var(--yy-border)] dark:border-[var(--yy-border)]"
       >
-        <p class="text-xs text-[#3B5B64] dark:text-[#9CC7CC] leading-relaxed">
+        <p class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] leading-relaxed">
           Android 端通过系统安全 WebView 完成官方认证与图形验证码，并经单次原生令牌同步门户与正方教务会话（前端脚本不可读取 Cookie）。
         </p>
         <div class="flex flex-wrap gap-2">
@@ -548,17 +498,17 @@ onMounted(() => {
           </button>
         </div>
 
-        <div class="rounded-2xl bg-[#FFFBEB]/92 dark:bg-[#3A280A]/76 border border-[#F59E0B]/45 px-3.5 py-2.5 text-[11px] text-[#853D0A] dark:text-[#FDE68A] leading-relaxed">
+        <div class="rounded-2xl bg-[var(--yy-primary-soft)] dark:bg-[var(--yy-primary-soft)] border border-[var(--yy-border)] px-3.5 py-2.5 text-[11px] text-[var(--yy-text)] dark:text-[var(--yy-text)] leading-relaxed">
           注意：当前学校融合门户（newportal.yulinu.edu.cn:4106）仅提供明文 HTTP，统一认证登录走 HTTPS，但门户业务会话与同步流量不具备 TLS 传输加密，请在可信校园网内或配置 HTTPS WebVPN 后使用。
         </div>
 
-        <p class="text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] leading-relaxed pt-1">
+        <p class="text-[11px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] leading-relaxed pt-1">
           已接入 cas.yulinu.edu.cn（RSA + 验证码）、newportal.yulinu.edu.cn:4106 融合门户（通知、待办、轻应用目录及课表兜底）与正方教务 jwxt.yulinu.edu.cn（整学期课表、成绩与考试查询）。
         </p>
       </div>
 
       <!-- Desktop / Mock Mode: inline form login -->
-      <form v-else @submit.prevent="handleLogin" class="relative z-10 space-y-2.5 pt-3 border-t border-[#39C5BB]/22 dark:border-[#7AF2E8]/16">
+      <form v-else @submit.prevent="handleLogin" class="relative z-10 space-y-2.5 pt-3 border-t border-[var(--yy-border)] dark:border-[var(--yy-border)]">
         <input
           v-model="studentId"
           type="text"
@@ -584,7 +534,7 @@ onMounted(() => {
           <button
             type="button"
             @click="loadChallenge"
-            class="h-10 min-w-[96px] rounded-2xl border border-[#39C5BB]/38 bg-white/95 overflow-hidden flex items-center justify-center text-[11px] font-medium text-[#3B5B64] cursor-pointer shrink-0 shadow-xs"
+            class="h-10 min-w-[96px] rounded-2xl border border-[var(--yy-border)] bg-[var(--yy-surface-alt)] overflow-hidden flex items-center justify-center text-[11px] font-medium text-[var(--yy-text-muted)] cursor-pointer shrink-0 shadow-xs"
             title="点击刷新验证码"
           >
             <img
@@ -625,12 +575,12 @@ onMounted(() => {
 
         <div
           v-if="auth.mode === 'ylu_web'"
-          class="rounded-2xl bg-[#FFFBEB]/92 dark:bg-[#3A280A]/76 border border-[#F59E0B]/45 px-3.5 py-2.5 text-[11px] text-[#853D0A] dark:text-[#FDE68A] leading-relaxed"
+          class="rounded-2xl bg-[var(--yy-primary-soft)] dark:bg-[var(--yy-primary-soft)] border border-[var(--yy-border)] px-3.5 py-2.5 text-[11px] text-[var(--yy-text)] dark:text-[var(--yy-text)] leading-relaxed"
         >
           注意：当前学校融合门户（newportal.yulinu.edu.cn:4106）仅提供明文 HTTP，统一认证登录走 HTTPS，但门户业务会话与同步流量不具备 TLS 传输加密，请在可信校园网内或配置 HTTPS WebVPN 后使用。
         </div>
 
-        <p v-if="auth.mode === 'ylu_web'" class="text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] leading-relaxed pt-1">
+        <p v-if="auth.mode === 'ylu_web'" class="text-[11px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] leading-relaxed pt-1">
           已接入 cas.yulinu.edu.cn（RSA + 验证码）、newportal.yulinu.edu.cn:4106 融合门户（通知、待办、轻应用目录及课表兜底）与正方教务 jwxt.yulinu.edu.cn（整学期课表、成绩与考试查询）。
         </p>
       </form>
@@ -644,19 +594,19 @@ onMounted(() => {
       </div>
       <div class="space-y-2.5 text-xs">
         <label class="block">
-          <span class="text-[#3B5B64] dark:text-[#9CC7CC]">统一身份认证（CAS）</span>
+          <span class="text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">统一身份认证（CAS）</span>
           <input v-model="formEndpoints.casLoginUrl" class="glass-input mt-1 w-full px-3.5 py-2 rounded-2xl" />
         </label>
         <label class="block">
-          <span class="text-[#3B5B64] dark:text-[#9CC7CC]">融合门户地址</span>
+          <span class="text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">融合门户地址</span>
           <input v-model="formEndpoints.portalBase" class="glass-input mt-1 w-full px-3.5 py-2 rounded-2xl" />
         </label>
         <label class="block">
-          <span class="text-[#3B5B64] dark:text-[#9CC7CC]">校内服务地址（白名单 HTTP）</span>
+          <span class="text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">校内服务地址（白名单 HTTP）</span>
           <input v-model="formEndpoints.campusBase" class="glass-input mt-1 w-full px-3.5 py-2 rounded-2xl" />
         </label>
         <label class="block">
-          <span class="text-[#3B5B64] dark:text-[#9CC7CC]">WebVPN 前缀（校外可选）</span>
+          <span class="text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">WebVPN 前缀（校外可选）</span>
           <input
             v-model="formEndpoints.webvpnPrefix"
             placeholder="留空表示直连"
@@ -674,8 +624,8 @@ onMounted(() => {
     </div>
 
     <!-- Diagnostics -->
-    <div class="glass-panel rounded-3xl p-5 space-y-2.5 text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
-      <div class="font-bold text-sm text-[#11252C] dark:text-[#EAFBF9] flex items-center gap-2">
+    <div class="glass-panel rounded-3xl p-5 space-y-2.5 text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
+      <div class="font-bold text-sm text-[var(--yy-text)] dark:text-[var(--yy-text)] flex items-center gap-2">
         <span class="w-1.5 h-4 rounded-xs -skew-x-12 bg-gradient-to-b from-[#E12885] to-[#FF66B2]" />
         <span>安全与本地诊断</span>
       </div>
@@ -693,15 +643,15 @@ onMounted(() => {
       </div>
       <div class="flex flex-col gap-0.5">
         <span>数据库路径</span>
-        <span class="break-all text-[11px] text-[#11252C] dark:text-[#EAFBF9] opacity-85">{{ dbPath }}</span>
+        <span class="break-all text-[11px] text-[var(--yy-text)] dark:text-[var(--yy-text)] opacity-85">{{ dbPath }}</span>
       </div>
       <div class="flex items-center justify-between gap-2">
         <span>小组件快照更新</span>
-        <span class="tabular-nums text-[#11252C] dark:text-[#EAFBF9]">{{ formatRelativeTime(widgetUpdatedAt) }}</span>
+        <span class="tabular-nums text-[var(--yy-text)] dark:text-[var(--yy-text)]">{{ formatRelativeTime(widgetUpdatedAt) }}</span>
       </div>
       <div class="flex items-center justify-between gap-2">
         <span>Android 原生桥</span>
-        <span class="text-[#11252C] dark:text-[#EAFBF9]">
+        <span class="text-[var(--yy-text)] dark:text-[var(--yy-text)]">
           {{ isAndroidBridgeAvailable() ? '已挂载（JNI 令牌模式）' : '桌面端 / 浏览器' }}
         </span>
       </div>

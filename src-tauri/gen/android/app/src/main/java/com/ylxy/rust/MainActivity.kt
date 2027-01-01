@@ -72,6 +72,7 @@ class MainActivity : TauriActivity() {
 
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        CampusTheme.applyWindow(this)
         captureOpenTabIntent(intent)
         val backCallback = object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -387,6 +388,7 @@ class MainActivity : TauriActivity() {
         @JavascriptInterface
         fun setAppTheme(themeId: String) {
             WidgetPrefs.saveAppTheme(applicationContext, themeId)
+            runOnUiThread { CampusTheme.applyWindow(this@MainActivity) }
             val current = WidgetPrefs.load(applicationContext)
             if (current.theme == WidgetPrefs.THEME_FOLLOW_APP) {
                 TimetableWidgetProvider.triggerRefresh(applicationContext)

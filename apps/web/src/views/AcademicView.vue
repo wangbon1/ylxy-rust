@@ -7,8 +7,7 @@ import {
   readSimulator, solveTargetGpa, validSimScore, writeSimulator,
   type PlannedCourse, type SimulatorState,
 } from '../gpaSimulator'
-import MikuIcons from '../components/MikuIcons.vue'
-import MikuDecor from '../components/MikuDecor.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 const props = defineProps<{
   scores: Score[]
@@ -269,7 +268,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
           :class="
             subTab === 'scores'
               ? 'miku-btn-primary'
-              : 'text-[#3B5B64] dark:text-[#9CC7CC] hover:text-[#11252C] dark:hover:text-[#EAFBF9]'
+              : 'text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] hover:text-[var(--yy-text)] dark:hover:text-[var(--yy-text)]'
           "
         >
           成绩与 GPA ({{ scores.length }})
@@ -281,7 +280,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
           :class="
             subTab === 'exams'
               ? 'miku-btn-primary'
-              : 'text-[#3B5B64] dark:text-[#9CC7CC] hover:text-[#11252C] dark:hover:text-[#EAFBF9]'
+              : 'text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] hover:text-[var(--yy-text)] dark:hover:text-[var(--yy-text)]'
           "
         >
           考试安排 ({{ exams.length }})
@@ -310,9 +309,9 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
     <template v-if="subTab === 'scores'">
       <div
         v-if="scoresStatus?.status === 'unsupported'"
-        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#F59E0B]"
+        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[var(--yy-text)] dark:text-[var(--yy-text)] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[var(--yy-border)]"
       >
-        <MikuIcons name="shield" class-name="w-4 h-4 text-[#B45309] dark:text-[#FCD34D] shrink-0 mt-0.5" />
+        <AppIcon name="shield" class-name="w-4 h-4 text-[var(--yy-warning)] dark:text-[var(--yy-warning)] shrink-0 mt-0.5" />
         <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
           {{ scoresStatus?.errorMsg || '当前模式或接口暂未支持自动同步，已保留本地既有缓存。' }}
         </span>
@@ -320,9 +319,9 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
 
       <div
         v-else-if="isScoresError"
-        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#E12885]"
+        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[var(--yy-text)] dark:text-[var(--yy-text)] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[var(--yy-border)]"
       >
-        <MikuIcons name="shield" class-name="w-4 h-4 text-[#A61458] dark:text-[#FF99C8] shrink-0 mt-0.5" />
+        <AppIcon name="shield" class-name="w-4 h-4 text-[var(--yy-danger)] dark:text-[var(--yy-danger)] shrink-0 mt-0.5" />
         <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <template v-if="scores.length > 0">
             成绩同步暂时失败（{{ scoresStatus?.errorMsg || '请检查校园网或认证状态' }}），已保留本地旧缓存。可在「设置」重新网页认证或点击重试。
@@ -334,30 +333,18 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
       </div>
 
       <!-- GPA Stage Hero Card -->
-      <section class="relative overflow-hidden rounded-3xl miku-hero-deep miku-prism-sheen text-white p-5">
-        <MikuDecor
-          variant="diagonal-prism"
-          tone="dark"
-          class-name="absolute inset-y-0 right-0 w-72 h-full opacity-35"
-        />
-        <MikuDecor
-          variant="staff-arc"
-          tone="dark"
-          class-name="absolute right-0 bottom-0 w-64 h-24 opacity-40"
-        />
-        <MikuDecor
-          variant="diamond-sparkle"
-          tone="dark"
-          class-name="absolute right-4 top-3 w-10 h-10 opacity-45"
-        />
+      <section class="relative overflow-hidden rounded-3xl miku-hero-deep miku-prism-sheen text-[var(--yy-text)] p-5">
+
+
+
 
         <div class="relative z-10 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div class="flex items-center gap-2 text-xs text-[#D5FAF6]">
-              <MikuDecor variant="mini-eq" tone="dark" class-name="w-3.5 h-3" />
+            <div class="flex items-center gap-2 text-xs text-[var(--yy-text-muted)]">
+
               <span>加权平均绩点（估算值，以教务处正式成绩单为准）</span>
             </div>
-            <div class="text-4xl font-extrabold tracking-tight mt-1.5 tabular-nums text-white drop-shadow-[0_2px_12px_rgba(122,242,232,0.28)]">
+            <div class="text-4xl font-extrabold tracking-tight mt-1.5 tabular-nums text-[var(--yy-text)] drop-shadow-[0_2px_12px_rgba(122,242,232,0.28)]">
               {{ gpaDisplay }}
             </div>
           </div>
@@ -370,8 +357,8 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
               class="px-3 py-1 rounded-full text-xs font-medium transition cursor-pointer border"
               :class="
                 scale === opt.value
-                  ? 'bg-[#7AF2E8] text-[#072026] border-[#7AF2E8] font-semibold shadow-xs'
-                  : 'bg-[#071D26]/65 text-[#EAFBF9] border-white/25 hover:bg-[#0B2B38]/85'
+                  ? 'bg-[var(--yy-primary)] text-[var(--yy-on-primary)] border-[var(--yy-border)] font-semibold shadow-xs'
+                  : 'bg-[var(--yy-primary-soft)] text-[var(--yy-text)] border-[var(--yy-border)] hover:bg-[var(--yy-primary-soft)]'
               "
             >
               {{ opt.label }}
@@ -379,20 +366,20 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
           </div>
         </div>
 
-        <div class="relative z-10 grid grid-cols-3 divide-x divide-white/14 mt-4 pt-3.5 border-t border-white/16 text-center">
+        <div class="relative z-10 grid grid-cols-3 divide-x divide-white/14 mt-4 pt-3.5 border-t border-[var(--yy-border)] text-center">
           <div class="px-2">
-            <div class="text-[11px] text-[#C7F7F3]/85">加权均分</div>
-            <div class="text-base font-bold tabular-nums mt-0.5 text-white">{{ avgScoreDisplay }}</div>
+            <div class="text-[11px] text-[var(--yy-text-muted)]">加权均分</div>
+            <div class="text-base font-bold tabular-nums mt-0.5 text-[var(--yy-text)]">{{ avgScoreDisplay }}</div>
           </div>
           <div class="px-2">
-            <div class="text-[11px] text-[#C7F7F3]/85">总学分</div>
-            <div class="text-base font-bold tabular-nums mt-0.5 text-white">{{ totalCreditsDisplay }}</div>
+            <div class="text-[11px] text-[var(--yy-text-muted)]">总学分</div>
+            <div class="text-base font-bold tabular-nums mt-0.5 text-[var(--yy-text)]">{{ totalCreditsDisplay }}</div>
           </div>
           <div class="px-2">
-            <div class="text-[11px] text-[#C7F7F3]/85">计入课程</div>
-            <div class="text-base font-bold tabular-nums mt-0.5 text-white">
+            <div class="text-[11px] text-[var(--yy-text-muted)]">计入课程</div>
+            <div class="text-base font-bold tabular-nums mt-0.5 text-[var(--yy-text)]">
               {{ gpa.courseCount }}
-              <span v-if="gpa.excludedCount > 0" class="text-[10px] text-[#FF99C8]">
+              <span v-if="gpa.excludedCount > 0" class="text-[10px] text-[var(--yy-danger)]">
                 (-{{ gpa.excludedCount }})
               </span>
             </div>
@@ -411,7 +398,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
           :class="
             selectedTerm === t
               ? 'miku-btn-primary'
-              : 'glass-pill hover:border-[#39C5BB]/45'
+              : 'glass-pill hover:border-[var(--yy-border)]'
           "
         >
           {{ t === 'all' ? '全部学期' : t }}
@@ -421,8 +408,8 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
       <details class="glass-panel rounded-3xl p-4 min-w-0">
         <summary class="cursor-pointer font-semibold">GPA 模拟与目标反推</summary>
         <div class="mt-3 space-y-4 min-w-0">
-          <p class="rounded-xl bg-[#F59E0B]/15 p-3 text-sm font-semibold">仅本地模拟，不影响真实成绩</p>
-          <p v-if="simulatorWarning" role="alert" class="text-sm text-[#B5165B]">{{ simulatorWarning }}</p>
+          <p class="rounded-xl bg-[var(--yy-warning-soft)] p-3 text-sm font-semibold">仅本地模拟，不影响真实成绩</p>
+          <p v-if="simulatorWarning" role="alert" class="text-sm text-[var(--yy-danger)]">{{ simulatorWarning }}</p>
           <p class="text-sm break-words">
             当前 GPA {{ currentSummary.courseCount ? currentSummary.gpa.toFixed(3) : '--' }}
             → 模拟 GPA {{ simTotals.summary.courseCount ? simTotals.summary.gpa.toFixed(3) : '--' }}
@@ -430,7 +417,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
           </p>
           <p class="text-sm">模拟加权均分 {{ simTotals.summary.weightedAvgScore.toFixed(2) }} · 模拟总学分 {{ simTotals.summary.totalCredits.toFixed(2) }}</p>
           <button type="button" class="chip" @click="resetSimulator">重置全部模拟</button>
-          <p v-if="simError" role="alert" class="text-sm text-[#B5165B]">{{ simError }}</p>
+          <p v-if="simError" role="alert" class="text-sm text-[var(--yy-danger)]">{{ simError }}</p>
 
           <section class="space-y-2 min-w-0">
             <h3 class="font-semibold">预期新课</h3>
@@ -517,19 +504,19 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
                   NEW
                 </span>
               </div>
-              <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] mt-1">
-                <span class="px-1.5 py-0.5 rounded-md bg-white/65 dark:bg-white/8 tabular-nums">{{ s.termId }}</span>
-                <span class="px-1.5 py-0.5 rounded-md bg-white/65 dark:bg-white/8">{{ s.courseType }}</span>
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] mt-1">
+                <span class="px-1.5 py-0.5 rounded-md bg-[var(--yy-surface-alt)] dark:bg-[var(--yy-surface-alt)] tabular-nums">{{ s.termId }}</span>
+                <span class="px-1.5 py-0.5 rounded-md bg-[var(--yy-surface-alt)] dark:bg-[var(--yy-surface-alt)]">{{ s.courseType }}</span>
                 <span class="tabular-nums">{{ s.credit }} 学分</span>
               </div>
             </div>
           </div>
 
           <div class="text-right shrink-0">
-            <div class="text-lg font-extrabold text-[#0A6363] dark:text-[#7AF2E8] tabular-nums">
+            <div class="text-lg font-extrabold text-[var(--yy-primary)] dark:text-[var(--yy-primary)] tabular-nums">
               {{ s.scoreRaw }}
             </div>
-            <div class="text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] tabular-nums">
+            <div class="text-[11px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] tabular-nums">
               绩点 {{ s.gpaPoint != null && Number.isFinite(s.gpaPoint) ? s.gpaPoint.toFixed(1) : '--' }}
             </div>
           </div>
@@ -537,9 +524,9 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
       </div>
       <div
         v-else
-        class="glass-panel rounded-3xl py-14 px-6 text-center text-xs text-[#3B5B64] dark:text-[#9CC7CC] flex flex-col items-center gap-3"
+        class="glass-panel rounded-3xl py-14 px-6 text-center text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] flex flex-col items-center gap-3"
       >
-        <MikuDecor variant="ribbon-bow" tone="teal" class-name="w-14 h-8 opacity-55" />
+
         <p class="leading-relaxed max-w-xs">
           <template v-if="isScoresError">
             未能获取教务成绩，请前往「设置」重新完成网页认证后再次同步。
@@ -557,7 +544,7 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
           @click="emit('sync')"
           class="px-4 py-1.5 rounded-full miku-btn-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
         >
-          <MikuIcons name="refresh" class-name="w-3.5 h-3.5" />
+          <AppIcon name="refresh" class-name="w-3.5 h-3.5" />
           <span>{{ syncing ? '同步中...' : '重新同步' }}</span>
         </button>
       </div>
@@ -595,9 +582,9 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
       </form>
       <div
         v-if="examsStatus?.status === 'unsupported'"
-        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#F59E0B]"
+        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[var(--yy-text)] dark:text-[var(--yy-text)] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[var(--yy-border)]"
       >
-        <MikuIcons name="shield" class-name="w-4 h-4 text-[#B45309] dark:text-[#FCD34D] shrink-0 mt-0.5" />
+        <AppIcon name="shield" class-name="w-4 h-4 text-[var(--yy-warning)] dark:text-[var(--yy-warning)] shrink-0 mt-0.5" />
         <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
           {{ examsStatus?.errorMsg || '当前模式或接口暂未支持自动同步，已保留本地既有缓存。' }}
         </span>
@@ -605,9 +592,9 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
 
       <div
         v-else-if="isExamsError"
-        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[#11252C] dark:text-[#EAFBF9] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[#E12885]"
+        class="overflow-hidden glass-panel rounded-2xl p-3.5 text-xs text-[var(--yy-text)] dark:text-[var(--yy-text)] leading-relaxed flex items-start gap-2.5 border-l-[3px] border-l-[var(--yy-border)]"
       >
-        <MikuIcons name="shield" class-name="w-4 h-4 text-[#A61458] dark:text-[#FF99C8] shrink-0 mt-0.5" />
+        <AppIcon name="shield" class-name="w-4 h-4 text-[var(--yy-danger)] dark:text-[var(--yy-danger)] shrink-0 mt-0.5" />
         <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <template v-if="exams.length > 0">
             考试安排同步暂时失败（{{ examsStatus?.errorMsg || '请检查校园网或认证状态' }}），已保留本地旧缓存。可在「设置」重新网页认证或点击重试。
@@ -622,14 +609,14 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
         <div
           v-for="ex in exams"
           :key="ex.id"
-          class="glass-tile rounded-3xl p-4 flex flex-col justify-between gap-2.5 border-l-[3px] border-l-[#39C5BB]"
+          class="glass-tile rounded-3xl p-4 flex flex-col justify-between gap-2.5 border-l-[3px] border-l-[var(--yy-border)]"
         >
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
               <div class="font-bold text-base truncate">{{ ex.courseName }}</div>
-              <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] mt-1 tabular-nums">
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] mt-1 tabular-nums">
                 <span>{{ ex.examDate }}</span>
-                <span class="px-1.5 py-0.5 rounded-md bg-white/65 dark:bg-white/8">
+                <span class="px-1.5 py-0.5 rounded-md bg-[var(--yy-surface-alt)] dark:bg-[var(--yy-surface-alt)]">
                   {{ ex.startTime && ex.endTime ? ex.startTime + ' - ' + ex.endTime : ex.startTime || ex.endTime || '全天' }}
                 </span>
               </div>
@@ -641,13 +628,13 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
               {{ daysUntil(ex.examDate) }}
             </span>
           </div>
-          <div class="flex items-center justify-between text-xs text-[#11252C] dark:text-[#EAFBF9] pt-2.5 border-t border-[#39C5BB]/18 dark:border-[#7AF2E8]/14">
+          <div class="flex items-center justify-between text-xs text-[var(--yy-text)] dark:text-[var(--yy-text)] pt-2.5 border-t border-[var(--yy-border)] dark:border-[var(--yy-border)]">
             <span v-if="ex.location" class="truncate">地点 {{ ex.location }}</span>
-            <span v-if="ex.seatNo" class="font-semibold text-[#0A6363] dark:text-[#7AF2E8] tabular-nums shrink-0">
+            <span v-if="ex.seatNo" class="font-semibold text-[var(--yy-primary)] dark:text-[var(--yy-primary)] tabular-nums shrink-0">
               座位 {{ ex.seatNo }}
             </span>
           </div>
-          <div v-if="ex.note" class="text-[11px] text-[#3B5B64] dark:text-[#9CC7CC]">{{ ex.note }}</div>
+          <div v-if="ex.note" class="text-[11px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">{{ ex.note }}</div>
           <div v-if="ex.id.startsWith('local:')" class="flex flex-wrap gap-2">
             <span class="chip">本地自建</span>
             <button type="button" class="chip" @click="editExam(ex)">编辑</button>
@@ -659,9 +646,9 @@ const scaleOptions: { value: GpaScale; label: string }[] = [
       </div>
       <div
         v-else
-        class="glass-panel rounded-3xl py-14 text-center text-xs text-[#3B5B64] dark:text-[#9CC7CC] flex flex-col items-center gap-2.5"
+        class="glass-panel rounded-3xl py-14 text-center text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] flex flex-col items-center gap-2.5"
       >
-        <MikuDecor variant="ribbon-bow" tone="teal" class-name="w-14 h-8 opacity-55" />
+
         <span>当前暂无考试安排</span>
       </div>
     </template>
