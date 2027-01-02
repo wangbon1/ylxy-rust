@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { FreeClassroomResult, TimetableData } from '../types'
 import { api } from '../api/client'
-import MikuIcons from './MikuIcons.vue'
+import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
   open: boolean
@@ -231,9 +231,10 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
+    <Transition name="yy-modal">
     <div
       v-if="open"
-      class="fixed inset-0 z-[60] bg-[#07141E]/48 backdrop-blur-[3px] flex items-end sm:items-center justify-center sm:p-4 miku-fade-in"
+      class="fixed inset-0 z-[60] bg-[var(--yy-overlay)] flex items-end sm:items-center justify-center sm:p-4"
       @click.self="close"
     >
       <div
@@ -242,12 +243,12 @@ onBeforeUnmount(() => {
         aria-modal="true"
         aria-labelledby="free-classroom-title"
         tabindex="-1"
-        class="relative glass-panel w-full sm:max-w-2xl max-h-[88vh] flex flex-col rounded-t-[28px] sm:rounded-3xl shadow-2xl focus:outline-none miku-sheet-in text-[#11252C] dark:text-[#EAFBF9]"
+        class="relative glass-panel w-full sm:max-w-2xl max-h-[88vh] flex flex-col rounded-t-[28px] sm:rounded-3xl shadow-2xl focus:outline-none text-[var(--yy-text)] dark:text-[var(--yy-text)]"
       >
-        <div class="sm:hidden mx-auto mt-2.5 h-1 w-10 rounded-full bg-[#3B5B64]/25 dark:bg-[#9CC7CC]/30 shrink-0" aria-hidden="true" />
+        <div class="sm:hidden mx-auto mt-2.5 h-1 w-10 rounded-full bg-[var(--yy-primary-soft)] dark:bg-[var(--yy-primary-soft)] shrink-0" aria-hidden="true" />
 
         <!-- Header -->
-        <div class="px-5 pt-3.5 sm:pt-5 pb-3 border-b border-[#39C5BB]/18 dark:border-[#7AF2E8]/14 flex items-start justify-between gap-3 shrink-0">
+        <div class="px-5 pt-3.5 sm:pt-5 pb-3 border-b border-[var(--yy-border)] dark:border-[var(--yy-border)] flex items-start justify-between gap-3 shrink-0">
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               <h2 id="free-classroom-title" class="text-lg font-bold leading-snug">空闲教室查询</h2>
@@ -255,14 +256,14 @@ onBeforeUnmount(() => {
                 {{ result.source === 'mock' ? '离线演示数据' : '教务 V9.0 实时查询' }}
               </span>
             </div>
-            <p class="mt-1 text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
+            <p class="mt-1 text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
               按教学周、星期与节次筛选空教室；实网模式需已完成教务登录认证。
             </p>
           </div>
           <button
             type="button"
             @click="close"
-            class="w-9 h-9 rounded-full bg-[#0A6363]/8 dark:bg-white/10 hover:bg-[#0A6363]/16 dark:hover:bg-white/18 text-[#11252C] dark:text-[#EAFBF9] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            class="w-9 h-9 rounded-full bg-[var(--yy-primary-soft)] dark:bg-[var(--yy-surface-alt)] hover:bg-[var(--yy-primary-soft)] dark:hover:bg-[var(--yy-surface-alt)] text-[var(--yy-text)] dark:text-[var(--yy-text)] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
             aria-label="关闭空闲教室查询"
           >
             ✕
@@ -273,7 +274,7 @@ onBeforeUnmount(() => {
         <div class="px-5 py-4 space-y-4 overflow-y-auto flex-1 min-h-0">
           <form class="space-y-3" @submit.prevent="runQuery">
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <label class="block text-xs font-semibold text-[#3B5B64] dark:text-[#9CC7CC]">
+              <label class="block text-xs font-semibold text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
                 校区
                 <select
                   v-model="campusId"
@@ -284,7 +285,7 @@ onBeforeUnmount(() => {
                   </option>
                 </select>
               </label>
-              <label class="block text-xs font-semibold text-[#3B5B64] dark:text-[#9CC7CC]">
+              <label class="block text-xs font-semibold text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
                 教学周（1–30）
                 <input
                   v-model.number="week"
@@ -294,7 +295,7 @@ onBeforeUnmount(() => {
                   class="glass-input block mt-1 w-full rounded-2xl px-3.5 py-2 text-sm tabular-nums"
                 />
               </label>
-              <label class="block text-xs font-semibold text-[#3B5B64] dark:text-[#9CC7CC]">
+              <label class="block text-xs font-semibold text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
                 楼号/名称（可选）
                 <input
                   v-model="building"
@@ -307,7 +308,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="space-y-1.5">
-              <div class="text-xs font-semibold text-[#3B5B64] dark:text-[#9CC7CC]">星期</div>
+              <div class="text-xs font-semibold text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">星期</div>
               <div class="flex flex-wrap gap-1.5">
                 <button
                   v-for="d in dayOptions"
@@ -323,7 +324,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="space-y-1.5">
-              <div class="text-xs font-semibold text-[#3B5B64] dark:text-[#9CC7CC]">节次（可多选）</div>
+              <div class="text-xs font-semibold text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">节次（可多选）</div>
               <div class="flex flex-wrap gap-1.5">
                 <button
                   v-for="pair in sectionPairs"
@@ -344,28 +345,28 @@ onBeforeUnmount(() => {
                 :disabled="loading"
                 class="miku-btn-primary rounded-full px-5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
-                <MikuIcons name="door" class-name="w-4 h-4 shrink-0" />
+                <AppIcon name="door" class-name="w-4 h-4 shrink-0" />
                 <span>{{ loading ? '查询中…' : '查询空闲教室' }}</span>
               </button>
             </div>
           </form>
 
-          <div v-if="loading" class="glass-tile rounded-2xl p-6 text-center text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
+          <div v-if="loading" class="glass-tile rounded-2xl p-6 text-center text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
             正在向教务系统查询空闲教室…
           </div>
 
-          <div v-else-if="errorMsg" role="alert" class="glass-tile rounded-2xl p-4 space-y-2 border-l-[3px] border-l-[#E12885]">
-            <p class="text-xs text-[#A61458] dark:text-[#FF99C8] leading-relaxed">
+          <div v-else-if="errorMsg" role="alert" class="glass-tile rounded-2xl p-4 space-y-2 border-l-[3px] border-l-[var(--yy-border)]">
+            <p class="text-xs text-[var(--yy-danger)] dark:text-[var(--yy-danger)] leading-relaxed">
               {{ errorMsg }}
             </p>
-            <p v-if="isAuthError" class="text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
+            <p v-if="isAuthError" class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
               当前教务会话可能已过期，请前往「设置」重新完成网页认证后再重试。
             </p>
             <button type="button" class="chip" @click="runQuery">重试</button>
           </div>
 
           <template v-else-if="result">
-            <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[#3B5B64] dark:text-[#9CC7CC] px-1 tabular-nums">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] px-1 tabular-nums">
               <span>第 {{ result.week }} 周 · 周{{ ['一', '二', '三', '四', '五', '六', '日'][result.dayOfWeek - 1] }} · 节次 {{ result.sections.join(', ') }}</span>
               <span>共 {{ result.total }} 间教室</span>
             </div>
@@ -381,35 +382,36 @@ onBeforeUnmount(() => {
                     {{ room.seats }} 座
                   </span>
                 </div>
-                <div class="text-xs text-[#3B5B64] dark:text-[#9CC7CC] break-words">
+                <div class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] break-words">
                   <span>{{ room.building || '教学楼未知' }}</span>
                   <span v-if="room.campus"> · {{ room.campus }}</span>
                 </div>
                 <div class="flex flex-wrap gap-1.5 text-[11px]">
-                  <span v-if="room.category" class="px-1.5 py-0.5 rounded-md bg-white/65 dark:bg-white/10">
+                  <span v-if="room.category" class="px-1.5 py-0.5 rounded-md bg-[var(--yy-surface-alt)] dark:bg-[var(--yy-surface-alt)]">
                     {{ room.category }}
                   </span>
-                  <span v-if="room.borrowType" class="px-1.5 py-0.5 rounded-md bg-white/65 dark:bg-white/10">
+                  <span v-if="room.borrowType" class="px-1.5 py-0.5 rounded-md bg-[var(--yy-surface-alt)] dark:bg-[var(--yy-surface-alt)]">
                     {{ room.borrowType }}
                   </span>
                 </div>
               </li>
             </ul>
-            <div v-else class="glass-tile rounded-2xl p-6 text-center text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
+            <div v-else class="glass-tile rounded-2xl p-6 text-center text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
               当前条件下没有符合的空闲教室，可尝试更换节次或清空教学楼筛选。
             </div>
           </template>
 
-          <div v-else-if="!hasQueried" class="glass-tile rounded-2xl p-6 text-center text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
+          <div v-else-if="!hasQueried" class="glass-tile rounded-2xl p-6 text-center text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
             选择周次、星期与节次后点击「查询空闲教室」。
           </div>
         </div>
 
         <!-- Footer -->
-        <div class="px-5 pt-3 sheet-safe-bottom sm:pb-4 border-t border-[#39C5BB]/18 dark:border-[#7AF2E8]/14 flex justify-end shrink-0">
+        <div class="px-5 pt-3 sheet-safe-bottom sm:pb-4 border-t border-[var(--yy-border)] dark:border-[var(--yy-border)] flex justify-end shrink-0">
           <button type="button" class="chip" @click="close">关闭</button>
         </div>
       </div>
     </div>
+      </Transition>
   </Teleport>
 </template>

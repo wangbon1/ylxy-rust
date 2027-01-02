@@ -187,12 +187,12 @@ function remove(id: string) {
 </script>
 
 <template>
-  <section class="space-y-4 max-w-3xl">
+  <section class="ui-page space-y-4 max-w-3xl">
     <div class="glass-panel rounded-3xl p-4 sm:p-5 space-y-3">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 class="text-lg font-bold">校园通讯录</h2>
-          <p class="text-xs mt-1 text-[#3B5B64] dark:text-[#9CC7CC]">
+          <p class="text-xs mt-1 text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
             可查询校方公开部门办公电话，或管理仅保存在此设备的本地联系人。
           </p>
         </div>
@@ -248,7 +248,7 @@ function remove(id: string) {
 
     <!-- Public Directory -->
     <template v-if="mode === 'public'">
-      <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
         <span>{{ publicSourceCaption }}</span>
         <span
           v-if="publicSource"
@@ -259,12 +259,12 @@ function remove(id: string) {
         </span>
       </div>
 
-      <div v-if="publicLoading" class="glass-panel rounded-3xl py-12 text-center text-sm text-[#3B5B64] dark:text-[#9CC7CC]">
+      <div v-if="publicLoading" class="glass-panel rounded-3xl py-12 text-center text-sm text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
         正在加载校方公开办公电话…
       </div>
 
-      <div v-else-if="publicError" role="alert" class="glass-panel rounded-2xl p-4 space-y-2 border-l-[3px] border-l-[#E12885]">
-        <p class="text-xs text-[#A61458] dark:text-[#FF99C8] leading-relaxed">读取公开黄页失败：{{ publicError }}</p>
+      <div v-else-if="publicError" role="alert" class="glass-panel rounded-2xl p-4 space-y-2 border-l-[3px] border-l-[var(--yy-border)]">
+        <p class="text-xs text-[var(--yy-danger)] dark:text-[var(--yy-danger)] leading-relaxed">读取公开黄页失败：{{ publicError }}</p>
         <button type="button" class="chip" @click="loadPublicDirectory">重试</button>
       </div>
 
@@ -272,13 +272,13 @@ function remove(id: string) {
         <article v-for="item in filteredPublic" :key="item.id" class="list-row p-4 flex items-start justify-between gap-3">
           <div class="min-w-0 break-words space-y-0.5">
             <h3 class="font-semibold text-sm">{{ item.name || item.department }}</h3>
-            <p v-if="item.department && item.department !== item.name" class="text-xs text-[#3B5B64] dark:text-[#9CC7CC]">
+            <p v-if="item.department && item.department !== item.name" class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
               {{ item.department }}
             </p>
-            <p v-if="item.phone" class="text-sm font-medium text-[#0A6363] dark:text-[#7AF2E8] tabular-nums">
+            <p v-if="item.phone" class="text-sm font-medium text-[var(--yy-primary)] dark:text-[var(--yy-primary)] tabular-nums">
               {{ item.phone }}
             </p>
-            <p v-if="item.email" class="text-xs text-[#3B5B64] dark:text-[#9CC7CC]">{{ item.email }}</p>
+            <p v-if="item.email" class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">{{ item.email }}</p>
           </div>
           <button
             v-if="item.phone"
@@ -291,14 +291,14 @@ function remove(id: string) {
         </article>
       </div>
 
-      <div v-else class="glass-panel rounded-3xl py-12 text-center text-sm text-[#3B5B64] dark:text-[#9CC7CC]">
+      <div v-else class="glass-panel rounded-3xl py-12 text-center text-sm text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
         {{ query ? '没有匹配的部门或电话' : '暂无公开办公电话记录，可点击刷新黄页重试。' }}
       </div>
     </template>
 
     <!-- Local Contacts (untouched CRUD) -->
     <template v-else>
-      <p v-if="error" role="alert" class="glass-panel rounded-2xl p-3 text-sm text-[#A61458] dark:text-[#FF99C8]">{{ error }}</p>
+      <p v-if="error" role="alert" class="glass-panel rounded-2xl p-3 text-sm text-[var(--yy-danger)] dark:text-[var(--yy-danger)]">{{ error }}</p>
       <button v-if="!storageAvailable" type="button" class="chip" @click="reloadContacts">重新读取通讯录</button>
       <form v-if="formOpen" class="glass-panel rounded-3xl p-4 space-y-3" @submit.prevent="save">
         <h3 class="section-title">{{ editing ? '编辑联系人' : '添加联系人' }}</h3>
@@ -324,7 +324,7 @@ function remove(id: string) {
           <div class="flex justify-between items-start gap-2">
             <div class="min-w-0 break-words">
               <h3 class="font-semibold">{{ c.name }}</h3>
-              <p v-if="c.department" class="text-xs text-[#3B5B64] dark:text-[#9CC7CC]">{{ c.department }}</p>
+              <p v-if="c.department" class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">{{ c.department }}</p>
               <p v-if="c.phone" class="text-sm">{{ c.phone }}</p>
               <p v-if="c.email" class="text-sm">{{ c.email }}</p>
             </div>
@@ -340,7 +340,7 @@ function remove(id: string) {
           </div>
         </article>
       </div>
-      <div v-else class="glass-panel rounded-3xl py-12 text-center text-sm text-[#3B5B64] dark:text-[#9CC7CC]">
+      <div v-else class="glass-panel rounded-3xl py-12 text-center text-sm text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
         {{ query ? '没有匹配的联系人' : '暂无联系人，点击添加联系人开始。' }}
       </div>
     </template>

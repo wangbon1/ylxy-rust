@@ -18,6 +18,7 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -68,6 +69,22 @@ class MainActivity : TauriActivity() {
 
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        CampusTheme.applyWindow(this)
+        val backCallback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val webView = mainWebView
+                fun delegateBack() {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+                if (webView == null) { delegateBack(); return }
+                webView.evaluateJavascript("Boolean(window.__ylxyHandleBack && window.__ylxyHandleBack())") { handled ->
+                    if (handled != "true") delegateBack()
+                }
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, backCallback)
         captureOpenTabIntent(intent)
 
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
@@ -322,6 +339,7 @@ class MainActivity : TauriActivity() {
         @JavascriptInterface
         fun setAppTheme(themeId: String) {
             WidgetPrefs.saveAppTheme(applicationContext, themeId)
+            runOnUiThread { CampusTheme.applyWindow(this@MainActivity) }
             val current = WidgetPrefs.load(applicationContext)
             if (current.theme == WidgetPrefs.THEME_FOLLOW_APP) {
                 TimetableWidgetProvider.triggerRefresh(applicationContext)

@@ -2,7 +2,6 @@
 import { computed, ref } from 'vue'
 import type { NotificationItem, TodoItem } from '../types'
 import { api } from '../api/client'
-import MikuDecor from '../components/MikuDecor.vue'
 
 const props = defineProps<{
   notifications: NotificationItem[]
@@ -91,7 +90,7 @@ async function toggleTodo(t: TodoItem, event: Event) {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="ui-page space-y-4">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="seg self-start">
         <button
@@ -100,15 +99,15 @@ async function toggleTodo(t: TodoItem, event: Event) {
           class="seg-item"
           :class="
             mode === 'notices'
-              ? 'text-[#0A6363] dark:text-[#7AF2E8]'
-              : 'text-[#3B5B64] dark:text-[#9CC7CC] hover:text-[#11252C] dark:hover:text-[#EAFBF9]'
+              ? 'text-[var(--yy-primary)] dark:text-[var(--yy-primary)]'
+              : 'text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] hover:text-[var(--yy-text)] dark:hover:text-[var(--yy-text)]'
           "
         >
           <span>统一通知</span>
           <span
             v-if="unreadCount > 0"
             class="miku-chamfer px-1.5 py-0.5 text-[10px] leading-none font-bold tabular-nums"
-            :class="mode === 'notices' ? 'bg-[#B5165B] text-white' : 'miku-badge-pink'"
+            :class="mode === 'notices' ? 'bg-[var(--yy-danger-soft)] text-[var(--yy-text)]' : 'miku-badge-pink'"
           >
             {{ unreadCount }}
           </span>
@@ -119,15 +118,15 @@ async function toggleTodo(t: TodoItem, event: Event) {
           class="seg-item"
           :class="
             mode === 'todos'
-              ? 'text-[#0A6363] dark:text-[#7AF2E8]'
-              : 'text-[#3B5B64] dark:text-[#9CC7CC] hover:text-[#11252C] dark:hover:text-[#EAFBF9]'
+              ? 'text-[var(--yy-primary)] dark:text-[var(--yy-primary)]'
+              : 'text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] hover:text-[var(--yy-text)] dark:hover:text-[var(--yy-text)]'
           "
         >
           <span>待办聚合</span>
           <span
             v-if="pendingTodoCount > 0"
             class="miku-chamfer px-1.5 py-0.5 text-[10px] leading-none font-bold tabular-nums"
-            :class="mode === 'todos' ? 'bg-[#062B32]/65 text-white' : 'miku-badge-teal'"
+            :class="mode === 'todos' ? 'bg-[var(--yy-primary-soft)] text-[var(--yy-text)]' : 'miku-badge-teal'"
           >
             {{ pendingTodoCount }}
           </span>
@@ -162,28 +161,28 @@ async function toggleTodo(t: TodoItem, event: Event) {
         :key="n.id"
         @click="clickNotice(n)"
         class="w-full text-left list-row list-row-hover p-4 cursor-pointer"
-        :class="!n.isRead ? 'border-l-[3px] border-l-[#E12885]' : ''"
+        :class="!n.isRead ? 'border-l-[3px] border-l-[var(--yy-border)]' : ''"
       >
         <div class="flex items-start gap-3">
           <span
             class="mt-1.5 w-2 h-2 rounded-full shrink-0"
             :class="
               n.isRead
-                ? 'bg-[#39C5BB]/28 dark:bg-[#7AF2E8]/22'
-                : 'bg-[#E12885] shadow-[0_0_8px_rgba(225,40,133,0.75)]'
+                ? 'bg-[var(--yy-primary-soft)] dark:bg-[var(--yy-primary-soft)]'
+                : 'bg-[var(--yy-danger-soft)] shadow-[0_0_8px_rgba(225,40,133,0.75)]'
             "
           />
           <div class="min-w-0 flex-1">
             <div
               class="font-semibold text-sm leading-snug"
-              :class="n.isRead ? 'text-[#3B5B64] dark:text-[#9CC7CC]' : ''"
+              :class="n.isRead ? 'text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]' : ''"
             >
               {{ n.title }}
             </div>
-            <p class="text-xs text-[#3B5B64] dark:text-[#9CC7CC] mt-1 line-clamp-2">{{ n.summary }}</p>
-            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] mt-2.5">
+            <p class="text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] mt-1 line-clamp-2">{{ n.summary }}</p>
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] mt-2.5">
               <span class="miku-chamfer px-2 py-0.5 miku-badge-teal font-semibold">{{ n.source }}</span>
-              <span class="px-2 py-0.5 rounded-full bg-white/65 dark:bg-white/8">{{ n.category }}</span>
+              <span class="px-2 py-0.5 rounded-full bg-[var(--yy-surface-alt)] dark:bg-[var(--yy-surface-alt)]">{{ n.category }}</span>
               <span class="ml-auto tabular-nums">{{ n.publishedAt }}</span>
             </div>
           </div>
@@ -191,9 +190,9 @@ async function toggleTodo(t: TodoItem, event: Event) {
       </button>
       <div
         v-if="filteredNotices.length === 0"
-        class="glass-panel rounded-3xl py-14 text-center text-xs text-[#3B5B64] dark:text-[#9CC7CC] flex flex-col items-center gap-2.5"
+        class="glass-panel rounded-3xl py-14 text-center text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] flex flex-col items-center gap-2.5"
       >
-        <MikuDecor variant="ribbon-bow" tone="teal" class-name="w-14 h-8 opacity-55" />
+
         <span>没有找到符合条件的通知</span>
       </div>
     </div>
@@ -203,7 +202,7 @@ async function toggleTodo(t: TodoItem, event: Event) {
         v-for="t in filteredTodos"
         :key="t.id"
         class="list-row list-row-hover p-4 flex items-center gap-3 cursor-pointer"
-        :class="!t.completed ? 'border-l-[3px] border-l-[#39C5BB]' : ''"
+        :class="!t.completed ? 'border-l-[3px] border-l-[var(--yy-border)]' : ''"
       >
         <input
           type="checkbox"
@@ -213,12 +212,12 @@ async function toggleTodo(t: TodoItem, event: Event) {
           class="miku-check"
         />
         <div class="min-w-0 flex-1">
-          <div class="font-semibold text-sm" :class="t.completed ? 'line-through text-[#3B5B64]/75 dark:text-[#9CC7CC]/65' : ''">
+          <div class="font-semibold text-sm" :class="t.completed ? 'line-through text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]' : ''">
             {{ t.title }}
           </div>
-          <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[#3B5B64] dark:text-[#9CC7CC] mt-1.5">
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] mt-1.5">
             <span class="miku-chamfer px-2 py-0.5 miku-badge-teal font-semibold">{{ t.source }}</span>
-            <span class="px-2 py-0.5 rounded-full bg-white/65 dark:bg-white/8">{{ t.category }}</span>
+            <span class="px-2 py-0.5 rounded-full bg-[var(--yy-surface-alt)] dark:bg-[var(--yy-surface-alt)]">{{ t.category }}</span>
             <span v-if="t.dueAt" class="miku-chamfer px-2 py-0.5 miku-badge-pink font-semibold tabular-nums">
               截止 {{ t.dueAt }}
             </span>
@@ -227,9 +226,9 @@ async function toggleTodo(t: TodoItem, event: Event) {
       </label>
       <div
         v-if="filteredTodos.length === 0"
-        class="glass-panel rounded-3xl py-14 text-center text-xs text-[#3B5B64] dark:text-[#9CC7CC] flex flex-col items-center gap-2.5"
+        class="glass-panel rounded-3xl py-14 text-center text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] flex flex-col items-center gap-2.5"
       >
-        <MikuDecor variant="ribbon-bow" tone="teal" class-name="w-14 h-8 opacity-55" />
+
         <span>没有找到符合条件的待办事项</span>
       </div>
     </div>

@@ -5,7 +5,6 @@ import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
@@ -49,6 +48,7 @@ import org.json.JSONObject
  * 3. SSL/TLS errors are ALWAYS cancelled (`handler.cancel()`) and surfaced with a visible error UI.
  */
 class LightAppActivity : AppCompatActivity() {
+    private val campus get() = CampusTheme.colors(this)
 
     private lateinit var webView: WebView
     private lateinit var titleView: TextView
@@ -127,7 +127,7 @@ class LightAppActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(campus.surface)
         }
 
         val toolbarPadH = dp(12)
@@ -135,7 +135,7 @@ class LightAppActivity : AppCompatActivity() {
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#0E7C7B"))
+            setBackgroundColor(campus.primary)
             setPadding(toolbarPadH, toolbarPadV, toolbarPadH, toolbarPadV)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -161,7 +161,7 @@ class LightAppActivity : AppCompatActivity() {
         val closeBtn = TextView(this).apply {
             text = "✕"
             textSize = 18f
-            setTextColor(Color.WHITE)
+            setTextColor(campus.text)
             setPadding(dp(6), dp(4), dp(12), dp(4))
             setOnClickListener { finish() }
         }
@@ -169,7 +169,7 @@ class LightAppActivity : AppCompatActivity() {
         titleView = TextView(this).apply {
             text = pageTitle
             textSize = 15f
-            setTextColor(Color.WHITE)
+            setTextColor(campus.text)
             maxLines = 1
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -177,15 +177,15 @@ class LightAppActivity : AppCompatActivity() {
         val reloadBtn = TextView(this).apply {
             text = "↻"
             textSize = 18f
-            setTextColor(Color.WHITE)
+            setTextColor(campus.text)
             setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener { retryLoad() }
         }
 
         val browserBtn = TextView(this).apply {
             text = "↗"
-            textSize = 17f
-            setTextColor(Color.WHITE)
+            textSize = 20f
+            setTextColor(campus.text)
             setPadding(dp(8), dp(4), dp(4), dp(4))
             setOnClickListener { openExternalAnyHttp(lastFailedUrl ?: webView.url ?: targetUrl) }
         }
@@ -194,10 +194,11 @@ class LightAppActivity : AppCompatActivity() {
         toolbar.addView(titleView)
         toolbar.addView(reloadBtn)
         toolbar.addView(browserBtn)
+        CampusTheme.toolbar(this, toolbar)
 
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
-            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#39C5BB"))
+            progressTintList = android.content.res.ColorStateList.valueOf(campus.primary)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3))
         }
 
@@ -368,7 +369,7 @@ class LightAppActivity : AppCompatActivity() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(campus.surface)
             setPadding(dp(24), dp(24), dp(24), dp(24))
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(
@@ -379,49 +380,51 @@ class LightAppActivity : AppCompatActivity() {
 
         errorTitleView = TextView(this).apply {
             text = "页面加载失败"
-            textSize = 17f
-            setTextColor(Color.parseColor("#11252C"))
+            textSize = 20f
+            setTextColor(campus.text)
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(8))
         }
 
         errorDetailView = TextView(this).apply {
             text = ""
-            textSize = 13f
-            setTextColor(Color.parseColor("#3B5B64"))
+            textSize = 16f
+            setTextColor(campus.muted)
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(20))
         }
 
         val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
 
         val retryBtn = Button(this).apply {
             text = "重试"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#0E7C7B"))
+            setTextColor(campus.text)
+            setBackgroundColor(campus.primary)
             setPadding(dp(20), dp(8), dp(20), dp(8))
             setOnClickListener { retryLoad() }
         }
 
         val externalBtn = Button(this).apply {
             text = "在系统浏览器打开"
-            setTextColor(Color.parseColor("#0E7C7B"))
-            setBackgroundColor(Color.parseColor("#E6F7F6"))
+            setTextColor(campus.primary)
+            setBackgroundColor(campus.soft)
             setPadding(dp(16), dp(8), dp(16), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginStart = dp(12)
+                topMargin = dp(12)
             }
             setOnClickListener {
                 openExternalAnyHttp(lastFailedUrl ?: webView.url ?: initialTargetUrl)
             }
         }
 
+        CampusTheme.action(retryBtn, true)
+        CampusTheme.action(externalBtn, false)
         btnRow.addView(retryBtn)
         btnRow.addView(externalBtn)
         container.addView(errorTitleView)

@@ -3,13 +3,13 @@
 > [!IMPORTANT]
 > 非官方开源个人项目，与榆林学院（Yulin University）及任何校园软件厂商无关联、无授权。仅在用户本人认证后以低频只读方式访问本人 Web 页面数据，详见 [DISCLAIMER.md](./DISCLAIMER.md) 与 [SECURITY.md](./SECURITY.md)。
 
-基于 **Rust + Tauri 2.0 + Vue 3 / Tailwind CSS v4** 构建的轻量跨端校园辅助客户端，支持 **Windows 桌面端**（约 5.34 MiB）与 **Android `arm64-v8a`**（约 9.81 MiB）。默认内置**离线演示（Mock）**数据，开箱即可预览界面。
+基于 **Rust + Tauri 2.0 + Vue 3 / Tailwind CSS v4** 构建的轻量跨端校园辅助客户端，支持 **Windows 桌面端**与 **Android `arm64-v8a`**。默认内置**离线演示（Mock）**数据，开箱即可预览界面。
 
 ## 核心特性
 
 - **轻量离线优先**：纯 Rust 核心 + 本地 SQLite 缓存，支持 Android 零引擎原生桌面课程表小组件。
 - **标准 Web 会话与容错**：覆盖统一身份认证（`cas.yulinu.edu.cn`）、融合门户（`newportal.yulinu.edu.cn:4106`）与正方教务（`jwxt.yulinu.edu.cn`）；6 模块独立容错同步，单模块超时不拖垮全局。
-- **双主题磨砂玻璃 UI**：内置浅色「初音晴空」与深色「星夜舞台」，全本地轻量资产，零外部 CDN，支持离线渲染。
+- **校园浅深色 UI**：统一书页品牌、语义配色、响应式导航和键盘焦点；内容采用实体底板，导航保留轻量磨砂层，支持跟随系统及减弱动态。全部资产本地保存，无外部 CDN。
 
 ## 安全与隐私
 
@@ -25,7 +25,7 @@
 - Windows 构建：MinGW-w64
 - Android 构建：OpenJDK 17、Android SDK（含 `platform-tools`、`platforms;android-36`、`build-tools`、`ndk`）
 
-### 预览界面（离线演示模式）
+### 本地前端开发
 
 ```powershell
 git clone [https://github.com/wangbon1/ylxy-rust.git](https://github.com/wangbon1/ylxy-rust.git)
@@ -34,7 +34,7 @@ pnpm install
 pnpm dev:web
 ```
 
-浏览器打开终端提示的本地地址即可体验完整界面，无需真实账号。
+浏览器可检查前端壳层；SQLite 离线核心通过 Tauri 提供。完整离线演示请运行 Windows 或 Android 客户端，无需真实校园账号。
 
 ### 测试与构建
 

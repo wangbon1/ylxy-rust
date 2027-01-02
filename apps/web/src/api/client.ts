@@ -212,7 +212,7 @@ export const api = {
     localStorage.setItem(WIDGET_OPACITY_KEY, String(safeOpacity))
     window.YlxyAndroid?.setWidgetPrefs?.(safeTheme, safeOpacity)
   },
-  syncAppThemeToWidget: (theme: ThemeId): void => {
+  syncAppThemeToWidget: (theme: ThemeId | 'system'): void => {
     window.YlxyAndroid?.setAppTheme?.(theme)
   },
   consumePendingOpenTab: (): 'timetable' | 'academic' | 'todos' | null => {

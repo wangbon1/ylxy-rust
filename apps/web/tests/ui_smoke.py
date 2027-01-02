@@ -43,21 +43,25 @@ window.YlxyAndroid = {
 };
 """
 
+def navigate(page, label):
+    page.get_by_role("button", name="更多", exact=True).click()
+    page.get_by_role("dialog", name="更多页面").get_by_role("button", name=label, exact=True).click()
+
 def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            executable_path=r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            channel="msedge",
             headless=True,
         )
         try:
             page = browser.new_page(viewport={"width": 360, "height": 800})
             page.add_init_script(FIXTURE)
-            page.goto("http://127.0.0.1:5179")
+            page.goto(os.environ.get("YY_BASE_URL", "http://127.0.0.1:5186"))
             page.wait_for_load_state("networkidle")
-            page.get_by_role("button", name="设置", exact=True).last.click()
+            navigate(page, "设置")
             for name, theme in [
-                ("初音晴空", "mint"), ("樱雾晨光", "sakura"),
-                ("薰衣星河", "lavender"), ("星夜舞台", "night"),
+                ("校园浅色", "mint"), ("校园浅色 · 樱色偏好", "sakura"),
+                ("校园浅色 · 紫色偏好", "lavender"), ("校园深色", "night"),
             ]:
                 page.get_by_role("region", name="外观主题").get_by_role("button", name=name, exact=True).click()
                 assert page.locator("html").get_attribute("data-theme") == theme
@@ -69,11 +73,11 @@ def main():
                 page.reload()
                 page.wait_for_load_state("networkidle")
                 assert page.locator("html").get_attribute("data-theme") == theme
-                page.get_by_role("button", name="设置", exact=True).last.click()
+                navigate(page, "设置")
 
             # Widget appearance & pinning checks
             widget_section = page.get_by_role("region", name="桌面小组件外观")
-            for label in ["樱雾晨光", "星夜舞台", "跟随应用"]:
+            for label in ["校园浅色 · 樱色偏好", "校园深色", "跟随应用"]:
                 widget_section.get_by_role("button", name=label).click()
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             widget_section.get_by_role("button", name="轻透 55%").click()
@@ -103,10 +107,10 @@ def main():
             page.evaluate("window.__onYlxyOpenTab('academic')")
             assert page.get_by_text("成绩与考试", exact=True).first.is_visible()
 
-            page.get_by_role("button", name="应用", exact=True).last.click()
+            navigate(page, "应用")
             page.get_by_role("button", name="待办事项").click()
             assert page.get_by_text("待办聚合", exact=True).is_visible()
-            page.get_by_role("button", name="通讯录", exact=True).last.click()
+            navigate(page, "通讯录")
             page.get_by_role("tab", name="我的本地联系人").click()
             page.get_by_role("button", name="添加联系人").click()
             page.get_by_label("姓名", exact=True).fill("测试联系人")
@@ -114,7 +118,7 @@ def main():
             assert page.get_by_text("测试联系人", exact=True).is_visible()
             page.reload()
             page.wait_for_load_state("networkidle")
-            page.get_by_role("button", name="通讯录", exact=True).last.click()
+            navigate(page, "通讯录")
             page.get_by_role("tab", name="我的本地联系人").click()
             assert page.get_by_text("测试联系人", exact=True).is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

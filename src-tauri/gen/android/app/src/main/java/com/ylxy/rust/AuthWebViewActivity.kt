@@ -3,7 +3,6 @@ package com.ylxy.rust
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -31,6 +30,7 @@ import androidx.core.view.WindowInsetsCompat
  *    and capture `/jwglxt/` cookies (with a 10s timeout so login never hangs).
  */
 class AuthWebViewActivity : AppCompatActivity() {
+    private val campus get() = CampusTheme.colors(this)
 
     private lateinit var webView: WebView
     private lateinit var titleView: TextView
@@ -56,7 +56,7 @@ class AuthWebViewActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(campus.surface)
         }
 
         val barPadH = dp(12)
@@ -64,7 +64,7 @@ class AuthWebViewActivity : AppCompatActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#0B1D26"))
+            setBackgroundColor(campus.surface)
             setPadding(barPadH, barPadV, barPadH, barPadV)
         }
 
@@ -85,7 +85,7 @@ class AuthWebViewActivity : AppCompatActivity() {
         val cancelBtn = TextView(this).apply {
             text = "取消"
             textSize = 14f
-            setTextColor(Color.WHITE)
+            setTextColor(campus.text)
             setPadding(dp(4), dp(4), dp(12), dp(4))
             setOnClickListener { finish() }
         }
@@ -93,14 +93,14 @@ class AuthWebViewActivity : AppCompatActivity() {
         titleView = TextView(this).apply {
             text = "请本人完成榆林大学统一身份认证"
             textSize = 14f
-            setTextColor(Color.WHITE)
+            setTextColor(campus.text)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
         val switchAccountBtn = TextView(this).apply {
             text = "切换账号"
             textSize = 13f
-            setTextColor(Color.parseColor("#FFD166"))
+            setTextColor(campus.warning)
             setPadding(dp(8), dp(4), dp(8), dp(4))
             setOnClickListener { clearCookiesAndReloadFreshLogin() }
         }
@@ -108,7 +108,7 @@ class AuthWebViewActivity : AppCompatActivity() {
         val doneBtn = TextView(this).apply {
             text = "验证完成"
             textSize = 14f
-            setTextColor(Color.parseColor("#7AF2E8"))
+            setTextColor(campus.primary)
             setPadding(dp(8), dp(4), dp(4), dp(4))
             setOnClickListener {
                 val cur = webView.url ?: ""
@@ -128,6 +128,7 @@ class AuthWebViewActivity : AppCompatActivity() {
         bar.addView(titleView)
         bar.addView(switchAccountBtn)
         bar.addView(doneBtn)
+        CampusTheme.toolbar(this, bar)
 
         webView = WebView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)

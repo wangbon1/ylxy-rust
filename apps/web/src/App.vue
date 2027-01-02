@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue'
 import { isThemeId, themes, type ThemeId } from './themes'
-import { api, formatKeyBackend, isTauriRuntime } from './api/client'
+import { api, isTauriRuntime } from './api/client'
 import { findBuiltinServiceTitle } from './servicesCatalog'
 import type { BootstrapState } from './types'
 import TimetableView from './views/TimetableView.vue'
@@ -15,22 +15,22 @@ import LibraryPanelModal from './components/LibraryPanelModal.vue'
 import FreeClassroomModal from './components/FreeClassroomModal.vue'
 import YwtbCatalogModal from './components/YwtbCatalogModal.vue'
 import SchoolIntroModal from './components/SchoolIntroModal.vue'
-import MikuIcons from './components/MikuIcons.vue'
-import MikuDecor from './components/MikuDecor.vue'
-import mikuBgLight from './assets/miku-bg-light.webp'
-import mikuBgDark from './assets/miku-bg-dark.webp'
+import AppIcon from './components/AppIcon.vue'
 
-type TabKey = 'timetable' | 'academic' | 'portal' | 'apps' | 'contacts' | 'settings'
+import { dockTabs, type TabKey } from './navigation'
 
 const tabs: { key: TabKey; label: string; title: string }[] = [
-  { key: 'timetable', label: '课表', title: '智慧榆苑轻享' },
-  { key: 'academic', label: '成绩', title: '成绩与考试' },
-  { key: 'portal', label: '通知', title: '通知与待办' },
+  { key: 'timetable', label: '课表', title: '课表' },
+  { key: 'academic', label: '教务', title: '成绩与考试' },
+  { key: 'portal', label: '门户', title: '通知与待办' },
   { key: 'apps', label: '应用', title: '校园应用' },
   { key: 'contacts', label: '通讯录', title: '校园通讯录' },
   { key: 'settings', label: '设置', title: '设置' },
 ]
 
+const mobileTabs = computed(() => dockTabs.value.map(key => tabs.find(t => t.key === key)!))
+const showMore = ref(false)
+function navigateTab(key: TabKey) { activeTab.value = key; showMore.value = false; window.scrollTo(0, 0) }
 const appVersion = __APP_VERSION__
 const activeTab = ref<TabKey>('timetable')
 const portalMode = ref<'notices' | 'todos'>('notices')
@@ -60,19 +60,16 @@ const darkMode = ref(false)
 const theme = ref<ThemeId>('mint')
 
 let toastTimer: number | undefined
-function showToast(msg: string, kind: 'info' | 'error' = 'info') {
-  toastMsg.value = msg
-  toastKind.value = kind
-  window.clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => {
-    toastMsg.value = ''
-  }, kind === 'error' ? 4200 : 2800)
-}
-
-function dismissToast() {
-  window.clearTimeout(toastTimer)
-  toastMsg.value = ''
-}
+let toastRemaining=5000,toastStarted=0,toastPaused=false
+function resumeToast(){window.clearTimeout(toastTimer);if(toastKind.value==='error'||!toastMsg.value)return;toastPaused=false;toastStarted=performance.now();toastTimer=window.setTimeout(()=>{toastMsg.value=''},toastRemaining)}
+function pauseToast(){if(toastPaused)return;toastPaused=true;window.clearTimeout(toastTimer);toastRemaining=Math.max(0,toastRemaining-(performance.now()-toastStarted))}
+function showToast(msg:string,kind:'info'|'error'='info'){toastMsg.value=msg;toastKind.value=kind;toastRemaining=5000;toastPaused=false;resumeToast()}
+function dismissToast(){window.clearTimeout(toastTimer);toastMsg.value=''}
+const pageTitle=ref<HTMLElement|null>(null)
+const moreDialog=ref<HTMLDialogElement|null>(null)
+let moreTrigger:HTMLElement|null=null
+watch(showMore,async open=>{await nextTick();const dialog=moreDialog.value;if(!dialog)return;if(open&&!dialog.open){moreTrigger=document.activeElement as HTMLElement;dialog.showModal();dialog.querySelector<HTMLElement>('h2')?.focus()}else if(!open&&dialog.open){dialog.close();moreTrigger?.isConnected&&moreTrigger.focus()}})
+watch(activeTab,async()=>{showMore.value=false;await nextTick();pageTitle.value?.focus()})
 
 function formatErrorMessage(err: unknown): string {
   if (err instanceof Error && err.message) return err.message
@@ -111,28 +108,54 @@ const moduleLabels: Record<string, string> = {
   light_apps: '轻应用',
 }
 
-function setTheme(id: ThemeId) {
-  const selected = themes.find((item) => item.id === id)!
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)')
+function applyTheme(id: ThemeId) {
+  const selected = themes.find(item => item.id === id)!
   theme.value = id
   darkMode.value = selected.dark
   document.documentElement.classList.toggle('dark', selected.dark)
   document.documentElement.dataset.theme = id
-  localStorage.setItem('ylxy-theme', id)
-  localStorage.setItem('ylxy-dark', selected.dark ? '1' : '0')
-  if (!selected.dark) localStorage.setItem('ylxy-light-theme', id)
-  api.syncAppThemeToWidget(id)
+  api.syncAppThemeToWidget(localStorage.getItem('ylxy-theme-mode')==='system'?'system':id)
 }
-
+function setTheme(id: ThemeId) {
+  localStorage.setItem('ylxy-theme-mode', id)
+  if (id !== 'night') localStorage.setItem('ylxy-light-theme', id)
+  applyTheme(id)
+}
+function followSystem() {
+  localStorage.setItem('ylxy-theme-mode', 'system')
+  applyTheme(systemDark.matches ? 'night' : 'mint')
+}
+function systemChanged() {
+  if (localStorage.getItem('ylxy-theme-mode') === 'system') applyTheme(systemDark.matches ? 'night' : 'mint')
+}
 function toggleDark() {
   const previous = localStorage.getItem('ylxy-light-theme')
   setTheme(darkMode.value ? (isThemeId(previous) && previous !== 'night' ? previous : 'mint') : 'night')
 }
-
 function restoreTheme() {
-  const saved = localStorage.getItem('ylxy-theme')
-  setTheme(isThemeId(saved) ? saved : localStorage.getItem('ylxy-dark') === '1' ? 'night' : 'mint')
+  const mode=localStorage.getItem('ylxy-theme-mode')
+  if(isThemeId(mode)) applyTheme(mode)
+  else if(mode==='system') followSystem()
+  else {
+    const legacy=localStorage.getItem('ylxy-theme')
+    if(isThemeId(legacy)) setTheme(legacy)
+    else if(localStorage.getItem('ylxy-dark')==='1') setTheme('night')
+    else followSystem()
+  }
 }
-
+function handleBack() {
+  if(showSchoolIntro.value){showSchoolIntro.value=false;return true}
+  if(showYwtbCatalog.value){showYwtbCatalog.value=false;return true}
+  if(showFreeClassrooms.value){showFreeClassrooms.value=false;return true}
+  if(showLibraryPanel.value){showLibraryPanel.value=false;return true}
+  if(showTodaySchedule.value){showTodaySchedule.value=false;return true}
+  if(document.querySelector('[aria-modal="true"]')&&!showMore.value){document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));return true}
+  if (showMore.value) { showMore.value = false; return true }
+  if (activeTab.value !== 'timetable') { navigateTab('timetable'); return true }
+  return false
+}
+const backBridge = window as Window & { __ylxyHandleBack?: () => boolean }
 async function loadBootstrap() {
   loading.value = true
   try {
@@ -237,9 +260,11 @@ async function handleOpenNotice(notificationId: string) {
 function refreshVisibleWidget() {
   if (!document.hidden) api.refreshWidget()
 }
-onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshVisibleWidget))
+onBeforeUnmount(() => { window.clearTimeout(toastTimer); document.removeEventListener('visibilitychange', refreshVisibleWidget); systemDark.removeEventListener('change', systemChanged); delete backBridge.__ylxyHandleBack })
 onMounted(() => {
   document.addEventListener('visibilitychange', refreshVisibleWidget)
+  systemDark.addEventListener('change', systemChanged)
+  backBridge.__ylxyHandleBack = handleBack
   restoreTheme()
   window.__onYlxySafeInsets = applySafeInsets
   window.__onYlxyOpenTab = (tab: string) => {
@@ -278,203 +303,20 @@ onMounted(() => {
   loadBootstrap()
 })
 </script>
-
 <template>
-  <div class="relative min-h-screen flex flex-col md:flex-row text-[#11252C] dark:text-[#EAFBF9]">
-    <!-- Fullscreen local Miku anime wallpaper canvas -->
-    <div class="miku-canvas" aria-hidden="true">
-      <img
-        :src="mikuBgLight"
-        alt=""
-        class="miku-canvas-img"
-        :class="darkMode ? 'opacity-0!' : 'opacity-95'"
-      />
-      <img
-        :src="mikuBgDark"
-        alt=""
-        class="miku-canvas-img"
-        :class="darkMode ? 'opacity-92' : 'opacity-0!'"
-      />
-      <div class="miku-canvas-veil" />
-    </div>
-
-    <!-- Desktop Floating Acrylic Sidebar -->
-    <aside
-      class="hidden md:flex md:w-62 md:flex-col z-20 glass-chrome md:m-3 md:rounded-3xl p-4 shrink-0 sticky top-3 h-[calc(100vh-1.5rem)] overflow-hidden"
-    >
-      <!-- Subtle bottom-right stage corner motif -->
-      <MikuDecor
-        variant="stage-corner"
-        :tone="darkMode ? 'dark' : 'light'"
-        class-name="absolute right-0 bottom-0 w-44 h-24 opacity-35"
-      />
-
-      <div class="relative z-10 flex items-center gap-3 px-1.5 mb-5">
-        <div
-          class="relative w-10 h-10 rounded-2xl miku-btn-primary flex items-center justify-center shrink-0"
-        >
-          <MikuIcons name="brand" class-name="w-6 h-6 text-white" />
-        </div>
-        <div class="min-w-0">
-          <div class="font-bold text-sm leading-tight truncate text-[#11252C] dark:text-[#EAFBF9]">
-            智慧榆苑轻享
-          </div>
-          <div class="mt-1 flex items-center gap-1.5">
-            <span
-              v-if="state"
-              class="miku-chamfer inline-flex items-center px-2 py-0.5 text-[10px] font-semibold"
-              :class="state.auth.mode === 'mock' ? 'miku-badge-teal' : 'miku-badge-pink'"
-            >
-              {{ state.auth.mode === 'mock' ? '离线演示' : '校园实网' }}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div class="relative z-10 h-px mb-4 bg-gradient-to-r from-[#39C5BB]/40 via-[#39C5BB]/14 to-transparent dark:from-[#7AF2E8]/35 dark:via-[#7AF2E8]/12" />
-
-      <nav class="relative z-10 space-y-1.5 flex-1" aria-label="主导航">
-        <button
-          v-for="t in tabs"
-          :key="t.key"
-          type="button"
-          @click="activeTab = t.key"
-          :aria-current="activeTab === t.key ? 'page' : undefined"
-          class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-medium transition cursor-pointer"
-          :class="
-            activeTab === t.key
-              ? 'miku-nav-active font-semibold'
-              : 'text-[#3B5B64] dark:text-[#9CC7CC] border border-transparent hover:bg-white/60 dark:hover:bg-white/8 hover:text-[#11252C] dark:hover:text-[#EAFBF9]'
-          "
-        >
-          <span class="flex items-center gap-3">
-            <MikuIcons :name="t.key" class-name="w-4.5 h-4.5 shrink-0" />
-            <span>{{ t.label }}</span>
-          </span>
-          <span
-            v-if="t.key === 'portal' && unreadNotices > 0 && activeTab !== t.key"
-            class="min-w-5 h-5 px-1.5 rounded-full bg-[#D61F7A] text-white text-[11px] font-bold leading-5 text-center tabular-nums"
-          >
-            {{ unreadNotices > 99 ? '99+' : unreadNotices }}
-          </span>
-          <MikuDecor
-            v-if="activeTab === t.key"
-            variant="mini-eq"
-            :tone="darkMode ? 'dark' : 'light'"
-            class-name="w-3.5 h-3"
-          />
-        </button>
-      </nav>
-
-      <div class="relative z-10 pt-3 mt-3 border-t border-[#39C5BB]/22 dark:border-[#7AF2E8]/18 space-y-2.5">
-        <button
-          type="button"
-          @click="toggleDark"
-          class="w-full glass-tile rounded-2xl px-3 py-2 flex items-center justify-between text-xs font-medium text-[#11252C] dark:text-[#EAFBF9] cursor-pointer"
-        >
-          <span class="flex items-center gap-2">
-            <MikuIcons
-              :name="darkMode ? 'moon' : 'sun'"
-              class-name="w-4 h-4 text-[#0A6363] dark:text-[#7AF2E8]"
-            />
-            <span>{{ darkMode ? '星夜舞台' : '初音晴空' }}</span>
-          </span>
-          <span class="miku-chamfer px-2 py-0.5 text-[10px] font-semibold miku-badge-teal">
-            切换
-          </span>
-        </button>
-        <div class="flex items-center justify-between px-1.5 text-[11px] text-[#3B5B64] dark:text-[#9CC7CC]">
-          <span class="tabular-nums">离线优先 · v{{ appVersion }}</span>
-          <span class="inline-flex items-center gap-1">
-            <MikuIcons name="shield" class-name="w-3.5 h-3.5 text-[#0A6363] dark:text-[#7AF2E8]" />
-            <span>{{ state ? formatKeyBackend(state.auth.keyBackend) : '密钥保护' }}</span>
-          </span>
-        </div>
-      </div>
-    </aside>
-
-    <!-- Main Area -->
-    <div class="relative z-10 flex-1 flex flex-col min-w-0">
-      <!-- Mobile Frosted Topbar -->
-      <header class="md:hidden mobile-header-chrome safe-top sticky top-0 z-30 px-3 pb-1.5">
-        <div class="pt-2">
-          <div class="glass-chrome rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <div class="relative w-8 h-8 rounded-xl miku-btn-primary flex items-center justify-center shrink-0">
-                <MikuIcons name="brand" class-name="w-5 h-5 text-white" />
-              </div>
-              <span class="font-bold text-[15px] tracking-tight truncate">{{ activeTitle }}</span>
-            </div>
-
-            <div class="flex items-center gap-2 shrink-0">
-              <span
-                v-if="state"
-                class="miku-chamfer text-[10px] px-2 py-0.5 font-semibold"
-                :class="state.auth.mode === 'mock' ? 'miku-badge-teal' : 'miku-badge-pink'"
-              >
-                {{ state.auth.mode === 'mock' ? '离线演示' : '校园实网' }}
-              </span>
-              <button
-                type="button"
-                @click="toggleDark"
-                class="w-8 h-8 rounded-xl glass-tile flex items-center justify-center text-[#0A6363] dark:text-[#7AF2E8] cursor-pointer"
-                :aria-label="darkMode ? '切换初音晴空浅色主题' : '切换星夜舞台深色主题'"
-              >
-                <MikuIcons :name="darkMode ? 'sun' : 'moon'" class-name="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <main class="flex-1 px-3.5 pt-3.5 mobile-main-pad md:p-6 md:pl-3 md:pb-8 max-w-5xl w-full mx-auto space-y-4">
-        <!-- Persistent Dismissible Error Banner -->
-        <div
-          v-if="errorBanner"
-          role="alert"
-          class="overflow-hidden rounded-2xl bg-[#FFF0F6]/92 dark:bg-[#3A1426]/86 backdrop-blur-lg border border-[#E12885]/38 px-4 py-3 text-xs text-[#9D174D] dark:text-[#FFB3D6] flex items-start justify-between gap-3 shadow-sm"
-        >
-          <span class="min-w-0 flex-1 leading-relaxed [overflow-wrap:anywhere]">{{ errorBanner }}</span>
-          <div class="flex items-center gap-2 shrink-0">
-            <button
-              v-if="errorNeedsReauth"
-              type="button"
-              @click="handleQuickRenew"
-              class="px-2.5 py-1 rounded-full miku-btn-primary font-semibold cursor-pointer"
-            >
-              一键续期
-            </button>
-            <button
-              type="button"
-              @click="handleSync(false)"
-              class="px-2.5 py-1 rounded-full bg-[#B5165B] text-white font-semibold cursor-pointer hover:brightness-110 transition"
-            >
-              重试
-            </button>
-            <button
-              type="button"
-              @click="errorBanner = ''"
-              class="w-6 h-6 rounded-full flex items-center justify-center hover:bg-[#E12885]/15 font-bold cursor-pointer"
-              aria-label="关闭错误提示"
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-
-        <div
-          v-if="loading && !state"
-          class="relative overflow-hidden glass-panel rounded-3xl py-20 text-center text-sm text-[#3B5B64] dark:text-[#9CC7CC] flex flex-col items-center gap-3"
-        >
-          <MikuDecor
-            variant="ribbon-bow"
-            :tone="darkMode ? 'dark' : 'light'"
-            class-name="w-16 h-9 opacity-60"
-          />
-          <span>正在读取本地离线缓存...</span>
-        </div>
-
-        <template v-else-if="state">
+ <div class="yy-app">
+  <aside class="yy-sidebar glass-chrome">
+   <div class="yy-brand"><AppIcon name="brand" class-name="w-10 h-10"/><strong>智慧榆苑<span class="yy-brand-sub">轻享</span></strong></div>
+   <nav aria-label="主导航"><button v-for="t in tabs" :key="t.key" type="button" @click="navigateTab(t.key)" class="yy-nav-item" :aria-current="activeTab===t.key?'page':undefined"><AppIcon :name="t.key" class-name="w-6 h-6"/><span>{{t.label}}</span><span v-if="t.key==='portal'&&unreadNotices" class="yy-count" :aria-label="`未读 ${unreadNotices} 条`">{{unreadNotices>99?'99+':unreadNotices}}</span></button></nav>
+   <footer class="yy-sidebar-foot"><button type="button" class="yy-theme-button" @click="toggleDark"><AppIcon :name="darkMode?'moon':'sun'" class-name="w-5 h-5"/><span>{{darkMode?'校园深色':'校园浅色'}}</span></button><p>离线优先 · v{{appVersion}}</p></footer>
+  </aside>
+  <div class="yy-main">
+   <header class="yy-mobile-top glass-chrome safe-top"><div class="yy-brand"><AppIcon name="brand" class-name="w-8 h-8"/><strong>智慧榆苑</strong></div><span v-if="state" class="miku-badge-teal yy-badge">{{state.auth.mode==='mock'?'离线演示':'校园实网'}}</span><button type="button" class="yy-icon-button" @click="toggleDark" :aria-label="darkMode?'切换校园浅色':'切换校园深色'"><AppIcon :name="darkMode?'moon':'sun'" class-name="w-5 h-5"/></button></header>
+   <main class="yy-content mobile-main-pad">
+    <header class="yy-page-heading"><div><h1 ref="pageTitle" tabindex="-1">{{activeTitle}}</h1><p v-if="state">{{state.auth.mode==='mock'?'离线演示':'校园数据'}} · {{syncing?'正在同步…':'本地数据优先'}}</p></div></header>
+    <div v-if="errorBanner" role="alert" class="yy-alert"><div class="min-w-0 flex-1">{{errorBanner}}<button v-if="errorNeedsReauth" type="button" class="chip" @click="handleQuickRenew">重新认证</button></div><button class="yy-icon-button" type="button" aria-label="关闭错误提示" @click="errorBanner=''"><AppIcon name="close" class-name="w-5 h-5"/></button></div>
+    <div v-if="loading&&!state" class="glass-panel yy-loading" role="status"><span>正在读取本地离线缓存…</span><div class="yy-skeleton"/><div class="yy-skeleton short"/></div>
+    <div v-else-if="state" :key="activeTab" class="yy-view">
           <TimetableView
             v-if="activeTab === 'timetable'"
             :timetable="state.timetable"
@@ -537,6 +379,7 @@ onMounted(() => {
             @endpoints-updated="(c) => (state!.endpoints = c)"
             @toggle-dark="toggleDark"
             @set-theme="setTheme"
+            @follow-system="followSystem"
             @reload="loadBootstrap"
             @toast="showToast"
             @error="showError"
@@ -568,63 +411,12 @@ onMounted(() => {
             :open="showSchoolIntro"
             @close="showSchoolIntro = false"
           />
-        </template>
-      </main>
     </div>
-
-    <!-- Mobile Floating Capsule Bottom Dock -->
-    <nav class="md:hidden mobile-dock-offset fixed inset-x-3 z-30" aria-label="底部导航">
-      <div class="glass-chrome rounded-[26px] px-1.5 py-1.5 grid grid-cols-6 gap-0.5">
-        <button
-          v-for="t in tabs"
-          :key="t.key"
-          type="button"
-          @click="activeTab = t.key"
-          :aria-current="activeTab === t.key ? 'page' : undefined"
-          class="relative h-12 rounded-[20px] flex flex-col items-center justify-center gap-0.5 text-[11px] transition-colors cursor-pointer"
-          :class="
-            activeTab === t.key
-              ? 'miku-nav-active font-semibold'
-              : 'border border-transparent font-medium text-[#3B5B64] dark:text-[#9CC7CC]'
-          "
-        >
-          <MikuIcons :name="t.key" class-name="w-5 h-5" />
-          <span class="leading-none">{{ t.label }}</span>
-          <span
-            v-if="t.key === 'portal' && unreadNotices > 0"
-            class="absolute top-1.5 left-1/2 ml-1.5 min-w-4 h-4 px-1 rounded-full bg-[#D61F7A] text-white text-[10px] font-bold leading-4 text-center tabular-nums"
-            :aria-label="`${unreadNotices} 条未读`"
-          >
-            {{ unreadNotices > 99 ? '99+' : unreadNotices }}
-          </span>
-        </button>
-      </div>
-    </nav>
-
-    <!-- Frosted Toast -->
-    <button
-      v-if="toastMsg"
-      type="button"
-      :role="toastKind === 'error' ? 'alert' : 'status'"
-      aria-live="polite"
-      @click="dismissToast"
-      class="fixed mobile-toast-offset md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] sm:max-w-md px-4 py-2.5 rounded-2xl border backdrop-blur-md text-xs font-semibold leading-snug shadow-lg flex items-center gap-2 text-left cursor-pointer transition"
-      :class="
-        toastKind === 'error'
-          ? 'bg-[#9D174D]/96 dark:bg-[#FFB3D6]/96 text-white dark:text-[#3A0C20] border-[#FF99C8]/55'
-          : 'bg-[#096263]/95 dark:bg-[#7AF2E8]/94 text-white dark:text-[#07141E] border-white/40'
-      "
-      aria-label="关闭提示"
-    >
-      <span
-        class="w-2 h-2 rounded-full shrink-0"
-        :class="
-          toastKind === 'error'
-            ? 'bg-[#FFD6E8] dark:bg-[#9D174D]'
-            : 'bg-[#FF66B2] dark:bg-[#BE185D]'
-        "
-      />
-      <span class="[overflow-wrap:anywhere]">{{ toastMsg }}</span>
-    </button>
+    <section v-else class="glass-panel yy-empty"><AppIcon name="offline" class-name="w-10 h-10"/><h2>暂时无法读取本地日程</h2><p>请在应用中启用离线核心，或重试读取已有数据。</p><button type="button" class="miku-btn-primary rounded-xl px-4 py-2" @click="loadBootstrap">重新读取</button></section>
+   </main>
   </div>
+  <nav class="yy-dock glass-chrome" aria-label="底部导航"><button v-for="t in mobileTabs" :key="t.key" class="yy-dock-item" type="button" @click="navigateTab(t.key)" :aria-current="activeTab===t.key?'page':undefined"><AppIcon :name="t.key" class-name="w-5 h-5"/><span>{{t.label}}</span></button><button type="button" class="yy-dock-item" :data-current-group="!dockTabs.includes(activeTab)" :aria-expanded="showMore" aria-label="更多" :aria-describedby="!dockTabs.includes(activeTab)?'yy-more-current':undefined" aria-controls="yy-more" @click="showMore=true"><AppIcon name="more" class-name="w-5 h-5"/><span>更多</span><small id="yy-more-current" v-if="!dockTabs.includes(activeTab)">当前：{{tabs.find(t=>t.key===activeTab)?.label}}</small></button></nav>
+  <dialog id="yy-more" ref="moreDialog" class="ui-more glass-chrome" aria-label="更多页面" @cancel.prevent="showMore=false" @click.self="showMore=false"><header><h2 tabindex="-1">更多页面</h2><button type="button" class="yy-icon-button" @click="showMore=false" aria-label="关闭更多"><AppIcon name="close" class-name="w-5 h-5"/></button></header><nav><button v-for="t in tabs" :key="t.key" type="button" class="yy-nav-item" :aria-current="activeTab===t.key?'page':undefined" @click="navigateTab(t.key)"><AppIcon :name="t.key" class-name="w-5 h-5"/><span>{{t.label}}</span></button></nav></dialog>
+  <div v-if="toastMsg" class="yy-toast" :class="{'yy-toast-error':toastKind==='error'}" @mouseenter="pauseToast" @mouseleave="resumeToast" @focusin="pauseToast" @focusout="resumeToast"><span :role="toastKind==='error'?'alert':'status'">{{toastMsg}}</span><button class="yy-icon-button" type="button" aria-label="关闭提示" @click="dismissToast"><AppIcon name="close" class-name="w-5 h-5"/></button></div>
+ </div>
 </template>

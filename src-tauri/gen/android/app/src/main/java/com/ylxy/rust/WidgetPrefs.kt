@@ -15,13 +15,13 @@ object WidgetPrefs {
     private const val KEY_OPACITY = "widget_opacity"
 
     const val THEME_FOLLOW_APP = "follow_app"
-    const val DEFAULT_APP_THEME = "mint"
+    const val DEFAULT_APP_THEME = "system"
     const val DEFAULT_WIDGET_THEME = THEME_FOLLOW_APP
-    const val DEFAULT_OPACITY = 90
+    const val DEFAULT_OPACITY = 100
     const val MIN_OPACITY = 25
     const val MAX_OPACITY = 100
 
-    private val APP_THEMES = setOf("mint", "sakura", "lavender", "night")
+    private val APP_THEMES = setOf("system", "mint", "sakura", "lavender", "night")
     private val WIDGET_THEMES = setOf(THEME_FOLLOW_APP, "mint", "sakura", "lavender", "night")
 
     data class Data(
@@ -62,7 +62,8 @@ object WidgetPrefs {
 
     fun resolveEffectiveTheme(context: Context): String {
         val data = load(context)
-        return if (data.theme == THEME_FOLLOW_APP) data.appTheme else data.theme
+        val raw=if (data.theme == THEME_FOLLOW_APP) data.appTheme else data.theme
+        return if(raw=="system") { if((context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES) "night" else "mint" } else raw
     }
 
     fun toJson(context: Context): String {
