@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import brandBook from '../assets/brand-book.png'
 defineProps<{
   name: string
   className?: string
@@ -171,12 +172,7 @@ defineProps<{
     <path d="M20.2 19.8v-4h-4" />
   </svg>
 
-  <svg v-else-if="name === 'brand'" :class="className" viewBox="0 0 32 32" aria-hidden="true">
-    <path d="M3 6 9 7 15 11 15 27 9 23 3 22Z" fill="#36B9AD"/>
-    <path d="M5 8 10 9 14 12 14 24 10 21 5 20Z" fill="#5BD5CB"/>
-    <path d="M29 6 23 7 17 11 17 27 23 23 29 22Z" fill="#E16C9C"/>
-    <path d="M27 8 22 9 18 12 18 24 22 21 27 20Z" fill="#F4A6C3"/>
-  </svg>
+  <img v-else-if="name === 'brand'" :class="className" :src="brandBook" alt="" aria-hidden="true" />
 
   <!-- Equalizer / Vocaloid Wave Decorative Motif -->
   <svg

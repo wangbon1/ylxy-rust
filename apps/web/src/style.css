@@ -26,4 +26,9 @@
 .ui-more[open]{animation:yy-sheet var(--yy-motion-sheet-enter) var(--yy-motion-ease)}
 @media(prefers-reduced-motion:reduce){.ui-more[open]{animation:none}}
 
+/* Keep settings labels inside their card and prevent scrolling content from showing through navigation. */
+.yy-app .ui-section{padding:20px}.yy-app .ui-section .ui-setting-row:last-child{border-bottom:0}
+@media(max-width:767px){.yy-mobile-top,.yy-dock{background:var(--yy-surface);backdrop-filter:none;-webkit-backdrop-filter:none}}
+@media(max-width:639px){.yy-app .yy-week-switcher{width:100%;justify-content:space-between}}
+
 [class*="text-[8px]"],[class*="text-[10px]"],[class*="text-[11px]"],[class*="text-[11.5px]"]{font-size:12px!important}

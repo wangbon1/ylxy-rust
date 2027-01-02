@@ -174,7 +174,7 @@ const BASE_DAY_MIN_WIDTH = 79
 const CONFLICT_CARD_MIN_WIDTH = 72
 const NARROW_CONFLICT_CARD_MIN_WIDTH = 46
 const TIME_RAIL_WIDTH = 46
-const NARROW_TIME_RAIL_WIDTH = 34
+const NARROW_TIME_RAIL_WIDTH = 48
 
 const narrowQuery = typeof window !== 'undefined' ? window.matchMedia('(max-width: 639px)') : null
 const isNarrow = ref(narrowQuery?.matches ?? false)
@@ -499,7 +499,7 @@ const maxColsByDay = computed<number[]>(() =>
 )
 
 const dayMinWidths = computed<number[]>(() => {
-  const base = isNarrow.value ? 0 : BASE_DAY_MIN_WIDTH
+  const base = isNarrow.value ? 48 : BASE_DAY_MIN_WIDTH
   const per = isNarrow.value ? NARROW_CONFLICT_CARD_MIN_WIDTH : CONFLICT_CARD_MIN_WIDTH
   return maxColsByDay.value.map((cols) => (cols > 1 ? Math.max(base, cols * per) : base))
 })
@@ -584,30 +584,17 @@ function isTodayLane(day: number): boolean {
     <section class="relative overflow-hidden rounded-[28px] miku-hero miku-prism-sheen px-5 pt-4 pb-4.5 text-[var(--yy-text)]">
 
 
-      <div class="relative z-10 flex items-start justify-between gap-3">
+      <div class="relative z-10">
         <div class="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--yy-text-muted)]">
           <span class="truncate">{{ timetable.term?.label ?? '尚未同步学期' }}</span>
           <span class="miku-skew-tag px-2 py-0.5 bg-[var(--yy-danger-soft)] text-[var(--yy-text)] text-[12px] font-bold tabular-nums">
             <span>第 {{ timetable.currentWeek || 1 }} 周</span>
           </span>
         </div>
-        <button
-          type="button"
-          @click="emit('sync')"
-          :disabled="syncing"
-          class="hero-icon-btn shrink-0 h-9 w-9 sm:w-auto sm:px-3.5 text-[13px] font-semibold"
-          :aria-label="syncing ? '正在同步' : '刷新课表'"
-        >
-          <AppIcon
-            name="refresh"
-            class-name="w-4 h-4 text-[var(--yy-primary)]"
-            :class="syncing ? 'animate-spin' : ''"
-          />
-          <span class="hidden sm:inline">{{ syncing ? '同步中' : '刷新' }}</span>
-        </button>
       </div>
 
-      <div class="relative z-10 mt-3">
+      <div class="relative z-10 mt-3 flex items-start justify-between gap-3">
+        <div class="min-w-0">
         <template v-if="heroCourse">
           <div class="text-[12px] font-semibold text-[var(--yy-text-muted)] flex items-center gap-1.5">
             <span
@@ -633,6 +620,21 @@ function isTodayLane(day: number): boolean {
             上次同步 {{ formatRelativeTime(lastSyncAt) }}
           </div>
         </template>
+        </div>
+        <button
+          type="button"
+          @click="emit('sync')"
+          :disabled="syncing"
+          class="hero-icon-btn inline-flex items-center justify-center gap-2 shrink-0 h-9 w-9 sm:w-auto sm:px-3.5 text-[13px] font-semibold"
+          :aria-label="syncing ? '正在同步' : '刷新课表'"
+        >
+          <AppIcon
+            name="refresh"
+            class-name="w-4 h-4 text-[var(--yy-primary)]"
+            :class="syncing ? 'animate-spin' : ''"
+          />
+          <span class="hidden sm:inline">{{ syncing ? '同步中' : '刷新' }}</span>
+        </button>
       </div>
 
       <!-- Today's rhythm: one segment per course -->
@@ -767,8 +769,8 @@ function isTodayLane(day: number): boolean {
     </details>
 
     <!-- Week switcher -->
-    <div class="flex items-center justify-between gap-2">
-      <div class="seg items-center">
+    <div class="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div class="seg yy-week-switcher items-center justify-between">
         <button
           type="button"
           @click="selectedWeek = Math.max(1, selectedWeek - 1)"
@@ -854,7 +856,7 @@ function isTodayLane(day: number): boolean {
     </div>
 
     <div v-if="gridOverflows" class="text-[12px] text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)] px-1">
-      有时间冲突的日期已加宽，左右滑动查看
+      课表宽度超过屏幕，可左右滑动查看
     </div>
 
     <!-- Weekly Timetable Grid (overlap-safe adaptive columns per day) -->

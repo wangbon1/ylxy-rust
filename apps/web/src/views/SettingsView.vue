@@ -248,7 +248,7 @@ onMounted(() => {
 
     <!-- Desktop Widget Appearance -->
     <section class="glass-panel rounded-3xl p-5 space-y-4" aria-label="桌面小组件外观">
-      <div class="flex flex-wrap items-start justify-between gap-2.5">
+      <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5">
         <div class="min-w-0 flex-1">
           <h2 class="section-title">桌面小组件外观</h2>
           <p class="mt-1 text-xs text-[var(--yy-text-muted)] dark:text-[var(--yy-text-muted)]">
@@ -256,7 +256,7 @@ onMounted(() => {
             <span v-if="!isAndroid">（Web端预览；课程文字底板始终不透明）</span>
           </p>
         </div>
-        <div v-if="isAndroid" class="flex flex-wrap items-center gap-2 shrink-0">
+        <div v-if="isAndroid" class="flex flex-wrap items-center gap-2 sm:shrink-0">
           <button
             type="button"
             @click="handlePinWidget"
