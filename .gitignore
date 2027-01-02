@@ -48,3 +48,7 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Python bytecode cache
+__pycache__/
+*.py[cod]
